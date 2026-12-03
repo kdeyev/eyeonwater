@@ -1,8 +1,10 @@
 """EyeOnWater coordinator."""
 
 import logging
+from contextlib import suppress
 from typing import TYPE_CHECKING
 
+import pytz
 from homeassistant.components.recorder.statistics import async_add_external_statistics
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -77,6 +79,40 @@ class EyeOnWaterData:
                 self.hass,
                 meter,
             )
+
+        await self._async_prewarm_pytz_cache()
+
+    async def _async_prewarm_pytz_cache(self) -> None:
+        """Pre-warm pytz timezone cache off the event loop.
+
+        pyonwater calls pytz.timezone() inside async methods, which triggers
+        blocking open() calls in Home Assistant's event loop on first load.
+        """
+        candidates: list[object] = [
+            self.hass.config.time_zone,
+            "UTC",
+            "US/Central",
+            "US/Eastern",
+            "US/Mountain",
+            "US/Pacific",
+            "America/Chicago",
+            "America/New_York",
+            "America/Denver",
+            "America/Los_Angeles",
+        ]
+        for meter in self.meters:
+            reader = getattr(meter, "_reader", None)
+            if reader is not None:
+                candidates.append(getattr(reader, "timezone", None))
+
+        tz_names = {tz for tz in candidates if isinstance(tz, str) and tz}
+
+        def _prewarm() -> None:
+            for tz_name in tz_names:
+                with suppress(pytz.UnknownTimeZoneError):
+                    pytz.timezone(tz_name)
+
+        await self.hass.async_add_executor_job(_prewarm)
 
     async def read_meters(self, days_to_load: int = 3) -> list[Meter]:
         """Read each meter."""

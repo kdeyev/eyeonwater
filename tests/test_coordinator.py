@@ -51,6 +51,7 @@ async def test_setup_fetches_meters(eow_data, mock_account) -> None:
         prefer_new_search=False,
     )
     assert len(eow_data.meters) == 1
+    eow_data.hass.async_add_executor_job.assert_awaited_once()
 
 
 @pytest.mark.asyncio

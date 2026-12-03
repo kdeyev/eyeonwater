@@ -119,8 +119,19 @@ def _make_hass() -> MagicMock:
     hass = MagicMock()
     hass.data = {}
     hass.config.country = "US"
+    hass.config.time_zone = "UTC"
     hass.services = MagicMock()
     hass.services.async_register = MagicMock()
+
+    async def _async_add_executor_job(
+        target: object,
+        *args: object,
+    ) -> object:
+        """Execute a synchronous callable immediately in tests."""
+        assert callable(target)
+        return target(*args)
+
+    hass.async_add_executor_job = AsyncMock(side_effect=_async_add_executor_job)
 
     def _create_task(coro: object, *_args: object, **_kwargs: object) -> MagicMock:
         """Close any coroutine immediately so GC never sees an unawaited coro."""

@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.7.13
+
+First stable release since 2.7.12. **Upgrade if you run Home Assistant 2026.11 or newer**: 2.7.12 can no longer import statistics there. This release collects 2.7.13-beta.1 through beta.4, whose individual entries follow.
+
+### Fixed
+
+- **Statistics import again on Home Assistant 2026.11 and newer.**
+  - The cost statistic now declares `unit_class: None`, which Home Assistant requires in statistics metadata ([#190](https://github.com/kdeyev/eyeonwater/issues/190), [#191](https://github.com/kdeyev/eyeonwater/pull/191)). Thanks to @gjohansson-ST.
+  - Hourly and quarter-hour data points now use top-of-interval timestamps. EyeOnWater labels such as `:59` were rejected with "Invalid timestamp: timestamps must be from the top of the hour" ([#193](https://github.com/kdeyev/eyeonwater/issues/193)).
+- **No more "Detected blocking call to open" warning.** `pyonwater` now loads timezone data and parses export CSVs in worker threads instead of on the event loop ([#186](https://github.com/kdeyev/eyeonwater/issues/186), [#194](https://github.com/kdeyev/eyeonwater/issues/194)).
+- **Meters using 10-cubic-meter billing units can now complete setup.**
+- **Request URLs no longer contain a doubled slash.** The client also no longer tracks a sign-in cookie that was always empty, and sign-in now logs the cookies the session actually holds ([#180](https://github.com/kdeyev/eyeonwater/issues/180)).
+
+### Changed
+
+- **The minimum Home Assistant version is now 2025.11.0** (`hacs.json`). It is the first release that accepts `unit_class` in statistics metadata, which the volume statistic already relied on.
+- `pyonwater` 0.3.37 → **0.3.42**.
+- The README now explains why statistics are hourly, and the daily-lump symptom from versions before 2.6.0 ([#124](https://github.com/kdeyev/eyeonwater/issues/124), [#183](https://github.com/kdeyev/eyeonwater/pull/183)).
+
+### Notes
+
+- [#180](https://github.com/kdeyev/eyeonwater/issues/180) (sign-in failing with HTTP 400), listed as a known issue in 2.7.12, was closed after the reporter signed in again by re-entering their credentials. If sign-in fails for you, use the reauthentication prompt. If that doesn't help, please open a new issue.
+
 ## 2.7.13-beta.4
 
 ### Fixed

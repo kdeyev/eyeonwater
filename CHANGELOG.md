@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.7.13-beta.4
+
+### Fixed
+
+- **Cost statistics import again on Home Assistant 2026.12 and newer** ([#190](https://github.com/kdeyev/eyeonwater/issues/190), [#191](https://github.com/kdeyev/eyeonwater/pull/191)). Home Assistant now rejects statistics metadata without a `unit_class`, and the cost statistic had none. It now declares `unit_class: None`, since currencies have no unit converter. Thanks to @gjohansson-ST.
+
+### Changed
+
+- `hacs.json` now declares a minimum Home Assistant version of **2025.11.0**, the first release that accepts `unit_class` in statistics metadata, which the volume statistic already relied on.
+
 ## 2.7.13-beta.3
 
 ### Fixed

@@ -1,6 +1,75 @@
 # Changelog
 
-## 2.6.0 (Unreleased)
+## 2.7.13-beta.3
+
+### Fixed
+
+- **Historical data no longer performs timezone file I/O on Home Assistant's event loop.** `pyonwater` now resolves meter timezones and parses export CSV data in worker threads, preventing the blocking `open` warning reported in [#186](https://github.com/kdeyev/eyeonwater/issues/186).
+
+## 2.7.13-beta.2
+
+### Changed
+
+- `pyonwater` 0.3.38 → **0.3.41**.
+
+### Fixed
+
+- **Meters using 10-cubic-meter billing units can now complete setup.** EyeOnWater's `10 CM` response unit is accepted and converted to native cubic meters correctly.
+- **Historical interval timestamps are consistent.** Hourly and quarter-hour consumption data now use bucket-start timestamps, and export labels such as `:14`, `:29`, `:44`, and `:59` are normalized to their interval boundaries.
+
+## 2.7.13-beta.1
+
+### Changed
+
+- `pyonwater` 0.3.37 → **0.3.38**.
+
+### Fixed
+
+- **Removed cookie tracking that never held anything.** The client stored `resp.cookies` from the sign-in response, but EyeOnWater sets its session cookie on an intermediate redirect, so that value was always empty and passing it back on every request did nothing. Authentication has in fact been carried by the HTTP session's cookie jar throughout. The dead attribute is gone, sign-in now logs the cookies the jar actually holds, and a session that cannot store cookies is now called out instead of failing silently. Thanks to @Spiff-of-Space for spotting this while testing 2.7.12 ([#180](https://github.com/kdeyev/eyeonwater/issues/180)).
+- **Request URLs no longer contain a doubled slash.** The base URL ends with `/` while most endpoints begin with one, so requests went to `https://eyeonwater.com//api/...`. The server tolerated it, but it is no longer relied on.
+
+### Known issues
+
+- **Login is still broken for accounts migrated to EyeOnWater's new identity provider** ([#180](https://github.com/kdeyev/eyeonwater/issues/180)). Nothing in this release changes that. The work here improves diagnostics and removes a misleading code path found while investigating it.
+
+## 2.7.12
+
+First stable release since 2.7.8. Everything below shipped through the 2.7.9–2.7.12 betas.
+
+### Added
+
+- Three new binary sensors, all **disabled by default** so existing installations are unaffected ([#178](https://github.com/kdeyev/eyeonwater/pull/178)):
+  - **Encoder Leak** — secondary leak indicator reported by the encoder
+  - **Endpoint Reading Missed** — the meter endpoint failed to report on schedule
+  - **Device Alert** — general device-level alert
+- **Reauthentication flow.** When credentials stop being accepted, Home Assistant now prompts for a new password instead of leaving the integration broken. Previously the only recovery was deleting and re-adding it.
+
+### Fixed
+
+- **Setup failed completely for meters that omit the `flags` field** ([#179](https://github.com/kdeyev/eyeonwater/issues/179)). The field was mandatory in the API model, so one missing key produced a validation error and the account got no entities at all.
+- **One malformed meter no longer takes down a whole account.** Meters that cannot be parsed are skipped with a warning; healthy meters on the same account still load. If every meter fails, the error is still raised.
+- **Authentication failures are no longer silent** ([#180](https://github.com/kdeyev/eyeonwater/issues/180)). An unauthenticated session makes meter discovery return an empty list rather than an error, so setup used to complete "successfully" with zero entities and nothing in the UI indicating a problem. Discovering no meters now fails setup with an explanatory message.
+- **Misleading diagnostics.** A 33 KB login page was logged as `Response: 200 (0 bytes)`, and `Successfully retrieved login token` was printed even when the login had failed. Both made the above far harder to diagnose.
+- **Multi-day historical imports** now use the pyonwater export path ([#167](https://github.com/kdeyev/eyeonwater/pull/167)).
+- **Historical data** uses the meter's own timezone when deciding which day is "today".
+
+### Changed
+
+- `pyonwater` 0.3.32 → **0.3.37**.
+- The CI test workflow was pinned to `pyonwater==0.3.22`, four versions behind the shipped requirement, so tests did not run against the version users actually receive. All version pins now agree.
+
+### Known issues
+
+- **Login is broken for some accounts** ([#180](https://github.com/kdeyev/eyeonwater/issues/180)). EyeOnWater appears to be migrating authentication to a new identity provider, and the current login method stops working once an account is migrated. This release makes that failure visible and recoverable, but does **not** fix it. Investigation is ongoing.
+
+---
+
+> Entries for 2.6.1 through 2.7.11 were not recorded here at the time.
+> See [GitHub Releases](https://github.com/kdeyev/eyeonwater/releases) for those versions.
+
+---
+
+## 2.6.0
 
 ### ⚠️ Breaking Changes
 

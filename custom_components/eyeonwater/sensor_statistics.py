@@ -31,6 +31,7 @@ _LOGGER = logging.getLogger(__name__)
 
 _EPOCH = datetime.datetime.fromtimestamp(0, datetime.UTC)
 _RECORDER_TIMEOUT = 60
+_WRITE_ATTEMPTS = 3
 
 # How far back to look for the row before the first reading.
 _LOOK_BACK = datetime.timedelta(days=7)
@@ -225,7 +226,26 @@ class SensorStatistics:
         """Merge hourly meter readings given in *unit* into the statistic.
 
         *repair_older* also recalculates the rows before the first reading.
+
+        The total is adjusted and the rows are written by two recorder tasks. Home
+        Assistant only logs it when one of them fails, which would leave a wrong
+        total. So this returns after the result was read back.
         """
+        changes = await self._async_merge_once(readings, unit, repair_older)
+        remaining = changes
+        for _ in range(_WRITE_ATTEMPTS):
+            if not remaining.rows and not remaining.shift:
+                return changes
+            remaining = await self._async_merge_once(readings, unit, repair_older)
+        msg = f"Statistics of {self.statistic_id} could not be written"
+        raise RecorderNotReadyError(msg)
+
+    async def _async_merge_once(
+        self,
+        readings: Mapping[datetime.datetime, HourReading],
+        unit: str,
+        repair_older: bool,
+    ) -> Changes:
         prepared = await self._async_prepare(readings, unit)
         converted, live = prepared.readings, prepared.live
         stored_unit = prepared.unit

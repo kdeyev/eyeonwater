@@ -11,8 +11,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from aiohttp import ClientError
+from freezegun.api import FrozenDateTimeFactory
 from homeassistant.components.energy.data import async_get_manager
 from homeassistant.components.recorder import Recorder, get_instance
+from homeassistant.components.recorder import tasks as recorder_tasks
 from homeassistant.components.recorder.db_schema import StatisticsShortTerm
 from homeassistant.components.recorder.statistics import (
     async_add_external_statistics,
@@ -366,6 +369,55 @@ async def test_display_unit_chosen_by_user(house: House) -> None:
     await house.assert_usage(-24, 34)
 
 
+@pytest.mark.parametrize("lost", ["ImportStatisticsTask", "AdjustStatisticsTask"])
+async def test_failed_write_is_repeated(
+    house: House,
+    monkeypatch: pytest.MonkeyPatch,
+    lost: str,
+) -> None:
+    """Home Assistant drops a failed task, which would leave a wrong total."""
+    await house.run(0, 30)
+    task = getattr(recorder_tasks, lost)
+    run = task.run
+    calls = 0
+
+    def _fail_once(self: recorder_tasks.RecorderTask, instance: Recorder) -> None:
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            run(self, instance)
+
+    monkeypatch.setattr(task, "run", _fail_once)
+    await house.poll(_details(-200, 24))
+    await house.run(30, 32)
+
+    await house.assert_usage(-200, 32)
+
+
+async def test_failing_write_is_not_remembered(
+    house: House,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The next poll has to start over."""
+    house.importer._history(house.meter)["migrated"] = False
+    _add_old_statistic(house, _details(-300, 0), UnitOfVolume.GALLONS)
+    await house.run(0, 2)
+    with monkeypatch.context() as context:
+        context.setattr(
+            recorder_tasks.ImportStatisticsTask,
+            "run",
+            lambda *_: None,
+        )
+        await house.poll([])
+    assert not house.importer._history(house.meter)["migrated"]
+
+    await house.poll([])
+    rows = await house.rows()
+    assert rows == {
+        hour: pytest.approx(_usage(hour)) for hour in rows if hour > -300
+    } | {-300: pytest.approx(0)}
+
+
 # ---------- first import ----------
 
 
@@ -381,7 +433,7 @@ async def test_new_install(house: House) -> None:
     house.compile(0, 1)
     await house.settle()
     await house.poll([])
-    assert export.await_args.kwargs["days_to_load"] == 30
+    assert export.await_args.kwargs["days_to_load"] == 32
 
     await house.run(1, 4)
     await house.poll([])
@@ -389,19 +441,37 @@ async def test_new_install(house: House) -> None:
     await house.assert_usage(-100, 4)
 
 
-async def test_failed_download_is_not_repeated_every_poll(house: House) -> None:
-    """An export is a heavy request."""
+@pytest.mark.parametrize(
+    "result",
+    [
+        {"side_effect": EyeOnWaterAPIError("busy")},
+        {"side_effect": ClientError("no connection")},
+        {"return_value": []},
+    ],
+)
+async def test_unsuccessful_download_is_repeated_daily(
+    house: House,
+    freezer: FrozenDateTimeFactory,
+    result: dict,
+) -> None:
+    """It is a heavy request, but no day may get lost."""
     house.importer._history(house.meter)["migrated"] = False
-    export = house.meter.read_historical_data_range_export
-    export.side_effect = EyeOnWaterAPIError("busy")
+    export = AsyncMock(**result)
+    house.meter.read_historical_data_range_export = export
     await house.run(0, 30)
 
     for _ in range(3):
         await house.poll(_details(0, 28))
-
     export.assert_awaited_once()
-    assert house.importer._history(house.meter)["backfill_days"] == 30
     assert (await house.rows())[20] == _usage(20)
+
+    freezer.tick(datetime.timedelta(days=2))
+    export.side_effect = None
+    export.return_value = _details(-50, 28)
+    await house.poll(_details(0, 28))
+    assert export.await_args.kwargs["days_to_load"] == 34
+    assert house.importer._history(house.meter)["missing_since"] is None
+    await house.assert_usage(-50, 30)
 
 
 def _add_old_statistic(house: House, points: list[DataPoint], unit: str) -> str:
@@ -433,6 +503,27 @@ async def test_upgrade_copies_old_statistic(house: House, unit: str) -> None:
     assert rows[-300] == pytest.approx(0)
     assert await house.rows(old, "sum") == before
     house.meter.read_historical_data_range_export.assert_not_awaited()
+
+
+async def test_upgrade_fills_gap_from_before(house: House) -> None:
+    """The old statistic lost hours when Home Assistant was off for some days."""
+    house.importer._history(house.meter)["migrated"] = False
+    _add_old_statistic(
+        house,
+        _details(-300, -200) + _details(-50, 0),
+        UnitOfVolume.GALLONS,
+    )
+    export = house.meter.read_historical_data_range_export
+    export.return_value = _details(-220, 0)
+    await house.run(0, 2)
+
+    await house.poll([])
+
+    export.assert_awaited_once()
+    rows = await house.rows()
+    assert {h: rows[h] for h in range(-220, 2)} == {
+        hour: pytest.approx(_usage(hour)) for hour in range(-220, 2)
+    }
 
 
 async def test_upgrade_replaces_leftovers_of_old_versions(house: House) -> None:
@@ -481,23 +572,32 @@ async def test_mixed_units_are_not_copied(house: House) -> None:
 
 
 @pytest.mark.parametrize(
-    ("age", "days", "backfill"),
-    [(None, 3, 0), (0, 3, 0), (2, 4, 0), (5, 7, 0), (6, 3, 8), (500, 3, 365)],
+    ("age", "days", "missing"),
+    [
+        (None, 3, None),
+        (0, 3, None),
+        (2, 4, None),
+        (5, 7, None),
+        (6, 3, 6),
+        (500, 3, 365),
+    ],
 )
 async def test_days_to_poll(
     house: House,
     age: int | None,
     days: int,
-    backfill: int,
+    missing: int | None,
 ) -> None:
     """Polls start at the newest detailed day; an export closes longer gaps."""
     history = house.importer._history(house.meter)
+    now = datetime.datetime.now(datetime.UTC)
     if age is not None:
-        now = datetime.datetime.now(datetime.UTC)
         history["newest"] = (now - datetime.timedelta(days=age)).isoformat()
 
     assert house.importer.days_to_poll(house.meter) == days
-    assert history["backfill_days"] == backfill
+    assert history["missing_since"] == (
+        (now - datetime.timedelta(days=missing)).date().isoformat() if missing else None
+    )
 
 
 async def test_memory_survives_restart(house: House) -> None:
@@ -511,7 +611,7 @@ async def test_memory_survives_restart(house: House) -> None:
     assert restarted._history(house.meter) == {
         "migrated": True,
         "newest": (T0 + HOUR * 27).isoformat(),
-        "backfill_days": 0,
+        "missing_since": None,
     }
 
 
@@ -535,6 +635,7 @@ async def test_import_action(house: House) -> None:
     ("result", "key"),
     [
         ({"side_effect": EyeOnWaterAPIError("busy")}, "download_failed"),
+        ({"side_effect": ClientError("no connection")}, "download_failed"),
         ({"return_value": []}, "no_history"),
         (
             {"return_value": _details(0, 28, lambda hour: _meter(hour) * 10)},
@@ -582,6 +683,9 @@ async def test_rebuild(house: House) -> None:
 
     await house.importer.async_rebuild(house.meter, 3)
     assert await house.rows() == {}
+    # The history that replaces the deleted one is already there.
+    export = house.meter.read_historical_data_range_export
+    export.side_effect = EyeOnWaterAPIError("busy")
 
     await house.run(30, 32)
     await house.poll(_details(20, 30))

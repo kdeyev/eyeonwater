@@ -4,9 +4,11 @@ import asyncio
 import datetime
 import logging
 from collections.abc import Sequence
+from itertools import pairwise
 from typing import Any, TypedDict
 
 import homeassistant.util.dt as dt_util
+from aiohttp import ClientError
 from homeassistant.const import Platform
 from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -43,6 +45,9 @@ MAX_POLL_DAYS = 7
 NEW_INSTALL_DAYS = 30
 MAX_GAP_DAYS = 365
 _BACKFILL_RETRY = datetime.timedelta(days=1)
+_LONGEST_NORMAL_GAP = datetime.timedelta(days=1)
+
+_DOWNLOAD_ERRORS = (EyeOnWaterException, ClientError, TimeoutError)
 
 ISSUE_SWITCH_SOURCE = "switch_energy_source"
 ISSUE_MIXED_UNITS = "mixed_units"
@@ -61,8 +66,8 @@ class MeterHistory(TypedDict):
     migrated: bool
     # Newest hour with a detailed reading. Rows do not tell who wrote them.
     newest: str | None
-    # Days of history still to be downloaded, or 0.
-    backfill_days: int
+    # First day of history that still has to be downloaded.
+    missing_since: str | None
 
 
 def _error(meter: Meter, key: str, reason: object = "") -> HomeAssistantError:
@@ -126,6 +131,21 @@ async def async_remove_history(hass: HomeAssistant, entry_id: str) -> None:
     await store.async_remove()
 
 
+def _find_recent_gap(
+    hours: Sequence[datetime.datetime],
+) -> datetime.datetime | None:
+    """Return where the first gap of more than a day in the last year starts."""
+    oldest = dt_util.utcnow() - datetime.timedelta(days=MAX_GAP_DAYS)
+    return next(
+        (
+            before
+            for before, after in pairwise(hours)
+            if before > oldest and after - before > _LONGEST_NORMAL_GAP
+        ),
+        None,
+    )
+
+
 class HistoryImporter:
     """Imports detailed readings into the live sensor's statistics."""
 
@@ -137,6 +157,7 @@ class HistoryImporter:
         self._meters: dict[str, MeterHistory] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._last_backfill: dict[str, datetime.datetime] = {}
+        self._downloaded: dict[str, list[DataPoint]] = {}
         self._mismatch_logged: set[str] = set()
 
     async def async_load(self) -> None:
@@ -146,7 +167,7 @@ class HistoryImporter:
     def _history(self, meter: Meter) -> MeterHistory:
         return self._meters.setdefault(
             meter.meter_uuid,
-            MeterHistory(migrated=False, newest=None, backfill_days=0),
+            MeterHistory(migrated=False, newest=None, missing_since=None),
         )
 
     def _lock(self, meter: Meter) -> asyncio.Lock:
@@ -170,9 +191,17 @@ class HistoryImporter:
         days = (dt_util.utcnow().date() - newest.date()).days + 2
         if days <= MAX_POLL_DAYS:
             return max(days, MIN_POLL_DAYS)
-        if not history["backfill_days"]:
-            history["backfill_days"] = min(days, MAX_GAP_DAYS)
+        self._add_missing(meter, newest)
         return MIN_POLL_DAYS
+
+    def _add_missing(self, meter: Meter, since: datetime.datetime) -> None:
+        """Remember that history since a day has to be downloaded."""
+        history = self._history(meter)
+        oldest = dt_util.utcnow() - datetime.timedelta(days=MAX_GAP_DAYS)
+        day = max(since, oldest).date()
+        if history["missing_since"] is not None:
+            day = min(day, datetime.date.fromisoformat(history["missing_since"]))
+        history["missing_since"] = day.isoformat()
 
     async def async_update(self, meter: Meter, points: Sequence[DataPoint]) -> None:
         """Import the readings of a poll, after any outstanding history."""
@@ -185,7 +214,7 @@ class HistoryImporter:
             history = self._history(meter)
             try:
                 await self._async_migrate(meter, statistics)
-                if history["backfill_days"]:
+                if history["missing_since"] is not None:
                     await self._async_backfill(meter, statistics)
                 await self._async_merge(meter, statistics, points)
             except RecorderNotReadyError as err:
@@ -244,8 +273,9 @@ class HistoryImporter:
             self._hass,
             get_statistics_id(meter.meter_id),
         )
+        new_install = dt_util.utcnow() - datetime.timedelta(days=NEW_INSTALL_DAYS)
         if legacy is None:
-            history["backfill_days"] = NEW_INSTALL_DAYS
+            self._add_missing(meter, new_install)
         elif has_unit_jump(
             [legacy.readings[start] for start in sorted(legacy.readings)],
             [
@@ -261,7 +291,7 @@ class HistoryImporter:
                 meter.meter_id,
             )
             self._create_issue(ISSUE_MIXED_UNITS, meter, statistics.statistic_id)
-            history["backfill_days"] = NEW_INSTALL_DAYS
+            self._add_missing(meter, new_install)
         else:
             await self._async_copy(meter, statistics, legacy)
         history["migrated"] = True
@@ -286,6 +316,8 @@ class HistoryImporter:
         )
         if changes.newest is not None:
             await self._async_remember_newest(meter, changes.newest)
+        if (gap := _find_recent_gap(sorted(legacy.readings))) is not None:
+            self._add_missing(meter, gap)
         _LOGGER.info(
             "Copied %d hourly readings of meter %s to %s",
             len(legacy.readings),
@@ -301,20 +333,25 @@ class HistoryImporter:
         if last is not None and now - last < _BACKFILL_RETRY:
             return
         await statistics.async_check_ready()
-        self._last_backfill[meter.meter_uuid] = now
-        try:
-            points = await self._async_fetch(meter, history["backfill_days"])
-        except (EyeOnWaterException, TimeoutError) as err:
-            _LOGGER.warning(
-                "Could not download %d days of history for meter %s: %s",
-                history["backfill_days"],
-                meter.meter_id,
-                err,
-            )
-            return
-        await self._async_merge(meter, statistics, points)
-        history["backfill_days"] = 0
-        await self._store.async_save(self._meters)
+        since = datetime.date.fromisoformat(str(history["missing_since"]))
+        if (points := self._downloaded.get(meter.meter_uuid)) is None:
+            self._last_backfill[meter.meter_uuid] = now
+            try:
+                # One more day, because the meter can be in another time zone.
+                points = await self._async_fetch(meter, (now.date() - since).days + 2)
+            except _DOWNLOAD_ERRORS as err:
+                _LOGGER.warning(
+                    "Could not download history since %s for meter %s: %s",
+                    since,
+                    meter.meter_id,
+                    err,
+                )
+                return
+        # An empty download can be a temporary problem, so it is tried again.
+        if await self._async_merge(meter, statistics, points):
+            self._downloaded.pop(meter.meter_uuid, None)
+            history["missing_since"] = None
+            await self._store.async_save(self._meters)
 
     async def _async_fetch(self, meter: Meter, days: int) -> list[DataPoint]:
         points: list[DataPoint]
@@ -334,7 +371,7 @@ class HistoryImporter:
     async def _async_fetch_for_user(self, meter: Meter, days: int) -> list[DataPoint]:
         try:
             points = await self._async_fetch(meter, days)
-        except (EyeOnWaterException, TimeoutError, ValueError) as err:
+        except (*_DOWNLOAD_ERRORS, ValueError) as err:
             raise _error(meter, "download_failed", err) from err
         if not points:
             raise _error(meter, "no_history")
@@ -370,11 +407,15 @@ class HistoryImporter:
                     _to_readings(points),
                     get_ha_native_unit_of_measurement(meter.native_unit_of_measurement),
                 )
+                since = dt_util.utcnow() - datetime.timedelta(days=days)
                 self._meters[meter.meter_uuid] = MeterHistory(
                     migrated=True,
                     newest=None,
-                    backfill_days=days,
+                    missing_since=since.date().isoformat(),
                 )
+                # Downloaded again only if Home Assistant restarts before it has
+                # started the new statistic.
+                self._downloaded[meter.meter_uuid] = points
                 await self._store.async_save(self._meters)
                 self._last_backfill.pop(meter.meter_uuid, None)
                 await statistics.async_clear()

@@ -2,14 +2,18 @@
 
 ## 2.8.0-beta.1
 
-**Back up Home Assistant before installing this beta.** It writes to your long-term statistics. Then follow [Upgrading to v2.8](docs/migration-v2.8.md).
+### ⚠️ Breaking changes
+
+**Back up Home Assistant before you install this version.** It writes to your long-term statistics. Then follow [Upgrading to v2.8](docs/migration-v2.8.md).
+
+1. **You have to change your Energy Dashboard.** Replace `eyeonwater:water_meter_*` with `sensor.water_meter_*`. Do not add the sensor next to the old source, or your water is counted twice. A notice under Repairs reminds you.
+2. **Cost is set up differently.** Set a fixed price or a price entity on the water source in the Energy Dashboard. **Past costs are not carried over**, and imported history has no cost.
+3. **The `eyeonwater:water_meter_*` and `eyeonwater:water_cost_*` statistics will be removed in a later version.** During 2.8.x they keep working, unchanged, for existing users. New installations do not get them, nor the unit price and display unit options.
+4. **`import_historical_data` works differently.** It writes to the sensor instead of the old statistics, covers all accounts, needs at least 1 day, and now fails with an error if nothing could be imported. Check automations that use it.
 
 ### Changed
 
-- **One sensor for everything.** `sensor.water_meter_*` now shows the current reading *and* holds your detailed hourly history, so it is the source to use in the Energy Dashboard. A notice under Repairs asks you to switch. **Replace the old source. If you add the sensor next to it, your water is counted twice.**
-- **Cost comes from the Energy Dashboard.** Set a fixed price or a price entity on the water source. Home Assistant does not calculate cost for imported history.
-- The `eyeonwater:water_meter_*` and `eyeonwater:water_cost_*` statistics keep working during 2.8.x, unchanged, and will be removed later. New installations do not get them, nor the unit price and display unit options.
-- `import_historical_data` covers all configured accounts, writes to the sensor, and shows an error if nothing could be imported.
+- **One sensor for everything.** `sensor.water_meter_*` now shows the current reading *and* holds your detailed hourly history.
 
 ### Added
 

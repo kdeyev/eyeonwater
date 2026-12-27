@@ -2,6 +2,8 @@
 
 Version 2.8.0 brings everything back to one sensor. `sensor.water_meter_xxxxx` shows the current reading **and** holds your detailed hourly history, so you can use it in the Energy Dashboard.
 
+> ⚠️ **This version has breaking changes.** You have to change your Energy Dashboard and, if you track costs, your price settings.
+>
 > **Back up Home Assistant before you upgrade.** The upgrade writes to your long-term statistics.
 
 ## What changes
@@ -27,4 +29,5 @@ The old `eyeonwater:` statistics keep working during 2.8.x. They are not changed
 
 - **Past costs are not carried over.** Home Assistant calculates cost from the moment you set a price. You can keep `eyeonwater:water_cost_xxxxx` as the cost source until it is removed. If you depend on past costs, please [tell us](https://github.com/kdeyev/eyeonwater/issues).
 - **Mixed units.** If the old statistic contains readings in different units, it is not copied. You get a notice, and the last 30 days are downloaded instead. Use the [import action](historical-data.md) for more.
+- **Automations.** The action `import_historical_data` now writes to the sensor, needs at least 1 day, and fails with an error if nothing could be imported.
 - **Going back to 2.7.x** is possible, because the old statistics are untouched. Home Assistant will then report that the sensor no longer has a state class.

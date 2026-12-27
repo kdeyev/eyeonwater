@@ -1,7 +1,7 @@
 
 [tool.poetry]
 name = "eyeonwater"
-version = "2.7.15"
+version = "2.8.0-beta.1"
 description = "EyeOnWater HomeAssistant Integration."
 authors = []
 license = "MIT"
@@ -165,7 +165,8 @@ python_classes = ["Test*"]
 python_functions = ["test_*"]
 addopts = "-v --tb=short"
 pythonpath = ["."]
-asyncio_mode = "strict"
+# The Home Assistant fixtures need "auto".
+asyncio_mode = "auto"
 
 [tool.coverage.run]
 source = ["custom_components/eyeonwater", "tests"]

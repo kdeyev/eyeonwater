@@ -5,10 +5,20 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryNotReady,
+    HomeAssistantError,
+    ServiceValidationError,
+)
 from pyonwater import EyeOnWaterAPIError, EyeOnWaterAuthError
 
-from custom_components.eyeonwater import async_setup_entry, async_unload_entry
+from custom_components.eyeonwater import (
+    async_setup,
+    async_setup_entry,
+    async_unload_entry,
+)
 from custom_components.eyeonwater.const import (
     DATA_COORDINATOR,
     DATA_SMART_METER,
@@ -218,6 +228,40 @@ async def test_setup_entry_no_meters_raises_not_ready(config_entry) -> None:
         DOMAIN,
         {},
     )
+
+
+# ---------- actions ----------
+
+
+@pytest.mark.parametrize("action", ["import_historical_data", "rebuild_statistics"])
+async def test_actions_cover_all_accounts(hass: HomeAssistant, action: str) -> None:
+    """A failing account does not keep the others from being handled."""
+    assert await async_setup(hass, {})
+    first, second = MagicMock(), MagicMock()
+    setattr(first, action, AsyncMock(side_effect=HomeAssistantError("bad")))
+    setattr(second, action, AsyncMock())
+    hass.data[DOMAIN] = {
+        "1": {DATA_SMART_METER: first},
+        "2": {DATA_SMART_METER: second},
+    }
+
+    with pytest.raises(HomeAssistantError, match="bad"):
+        await hass.services.async_call(DOMAIN, action, {"days": 10}, blocking=True)
+
+    getattr(second, action).assert_awaited_once_with(10)
+
+
+async def test_action_without_account(hass: HomeAssistant) -> None:
+    """The user is told that nothing is loaded."""
+    assert await async_setup(hass, {})
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN,
+            "import_historical_data",
+            {"days": 10},
+            blocking=True,
+        )
 
 
 # ---------- async_unload_entry ----------

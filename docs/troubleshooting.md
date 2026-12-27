@@ -29,10 +29,10 @@
 **Symptom:** The Energy Dashboard shows "No data" or empty graphs even after setup.
 
 **Solution:**
-1. Make sure you selected the **`eyeonwater:water_meter_xxxxx`** statistic (not `sensor.water_meter_xxxxx`).
-2. Run the [import_historical_data service](historical-data.md) to backfill past data.
-3. Wait a few hours — EyeOnWater publishes data with a delay.
-4. Check **Developer Tools** → **Statistics** to verify the `eyeonwater:` statistics exist.
+1. Make sure you selected **`sensor.water_meter_xxxxx`**.
+2. Wait about 20 minutes after the setup or a restart. Home Assistant has to record the sensor first.
+3. Check that the sensor is enabled and that you did not exclude it from the [recorder](https://www.home-assistant.io/integrations/recorder/).
+4. Run the [import action](historical-data.md). It shows a reason if it cannot import anything.
 
 ---
 
@@ -40,7 +40,21 @@
 
 **Symptom:** The Energy Dashboard shows negative consumption values.
 
-**Solution:** This was a known issue in versions ≤ 2.5.x. [Upgrade to v2.6.0+](migration-v2.6.md) and follow the migration guide.
+**Solution:** Versions up to 2.5.x caused this. [Upgrade to v2.8](migration-v2.8.md) and use `sensor.water_meter_xxxxx` in the Energy Dashboard. If the sensor itself shows wrong values, run [Rebuild statistics](historical-data.md#rebuilding-damaged-statistics).
+
+---
+
+### One hour shows the usage of the meter's whole life
+
+**Symptom:** The first hour of your history shows a huge bar.
+
+**Solution:** The old `eyeonwater:water_meter_xxxxx` statistic does this. [Switch to the sensor](migration-v2.8.md).
+
+---
+
+### Usage is twice as high as expected
+
+**Solution:** Both `eyeonwater:water_meter_xxxxx` and `sensor.water_meter_xxxxx` are selected in the Energy Dashboard. Remove the first one.
 
 ---
 
@@ -48,14 +62,9 @@
 
 **Symptom:** The Energy Dashboard shows all of the previous day's water usage lumped into one bar (often at midnight), even though the EyeOnWater website shows the same day broken down hour by hour.
 
-**Solution:** This was a bug in versions ≤ 2.5.x and is fixed in [v2.6.0+](migration-v2.6.md).
+**Solution:** For the last 1-2 days this is normal. EyeOnWater publishes hourly details later than the current reading, and each hour is corrected when they arrive.
 
-Older versions drove the Energy Dashboard from the live sensor's state, so a batch of readings arriving at once was recorded as a single jump. Since v2.6.0 each reading is imported as its own external statistic with its own timestamp, so the hourly breakdown is preserved regardless of how the readings arrive.
-
-If you still see this after upgrading:
-
-1. Confirm the Energy Dashboard source is the **`eyeonwater:water_meter_xxxxx`** statistic, not a `sensor.` entity. The old `sensor.water_meter_xxxxx_statistic` entity was removed in v2.6.0.
-2. Re-run the [import_historical_data service](historical-data.md) to backfill with the correct timestamps.
+If older days still look like this, run the [import action](historical-data.md) and check the log for warnings from `eyeonwater`.
 
 ---
 

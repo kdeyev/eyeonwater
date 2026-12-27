@@ -1,14 +1,18 @@
 """Tests for the EyeOnWater coordinator."""
 
 import datetime
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
+from homeassistant.exceptions import HomeAssistantError
 from pyonwater import EyeOnWaterAPIError
 
 from custom_components.eyeonwater.coordinator import EyeOnWaterData
 
 from .conftest import _make_hass
+
+# Older than the fake readings.
+OLD_IMPORT = datetime.datetime(2020, 1, 1, tzinfo=datetime.UTC)
 
 
 @pytest.fixture
@@ -31,7 +35,19 @@ def eow_data(mock_account, mock_client) -> EyeOnWaterData:
             return_value=None,
         ),
     ):
-        return EyeOnWaterData(hass, mock_account, config_entry)
+        data = EyeOnWaterData(hass, mock_account, config_entry)
+    data.history = _make_history()
+    return data
+
+
+def _make_history() -> MagicMock:
+    history = MagicMock()
+    history.async_load = AsyncMock()
+    history.async_update = AsyncMock()
+    history.async_import_days = AsyncMock()
+    history.async_rebuild = AsyncMock()
+    history.days_to_poll.return_value = 4
+    return history
 
 
 # ---------- setup ----------
@@ -74,6 +90,7 @@ async def test_setup_passes_prefer_new_search(mock_account, mock_client) -> None
         ),
     ):
         data = EyeOnWaterData(hass, mock_account, config_entry)
+        data.history = _make_history()
         await data.setup()
     mock_account.fetch_meters.assert_awaited_once_with(
         data.client,
@@ -96,7 +113,7 @@ async def test_read_meters_success(eow_data) -> None:
     with patch(
         "custom_components.eyeonwater.coordinator.async_add_external_statistics",
     ):
-        meters = await eow_data.read_meters(days_to_load=3)
+        meters = await eow_data.read_meters()
     assert len(meters) == 1
     meter = meters[0]
     meter.read_meter_info.assert_awaited_once()
@@ -141,95 +158,7 @@ async def test_read_meters_historical_error_continues(eow_data) -> None:
     assert len(meters) == 1
 
 
-# ---------- import_historical_data ----------
-
-
-@pytest.mark.asyncio
-async def test_import_historical_data(eow_data) -> None:
-    """import_historical_data should read data and call async_import_statistics."""
-    with patch(
-        "custom_components.eyeonwater.coordinator.get_last_imported_time",
-        new_callable=AsyncMock,
-        return_value=None,
-    ):
-        await eow_data.setup()
-
-    with patch(
-        "custom_components.eyeonwater.coordinator.async_add_external_statistics",
-    ) as mock_import:
-        await eow_data.import_historical_data(days=30)
-
-    call_args = mock_import.call_args[0]
-    assert len(call_args) == 3  # (hass, metadata, statistics)
-    assert len(call_args[2]) > 0  # at least one StatisticData row passed
-
-
-@pytest.mark.asyncio
-async def test_import_historical_data_days_gt_one_uses_export_path(eow_data) -> None:
-    """Manual import uses export-range path when requesting multiple days."""
-    with patch(
-        "custom_components.eyeonwater.coordinator.get_last_imported_time",
-        new_callable=AsyncMock,
-        return_value=None,
-    ):
-        await eow_data.setup()
-
-    with patch(
-        "custom_components.eyeonwater.coordinator.async_add_external_statistics",
-    ):
-        await eow_data.import_historical_data(days=2)
-
-    eow_data.meters[0].read_historical_data.assert_not_awaited()
-    eow_data.meters[0].read_historical_data_range_export.assert_awaited_once_with(
-        client=eow_data.client,
-        days_to_load=2,
-        export_unit="Gallons",
-    )
-
-
-@pytest.mark.asyncio
-async def test_import_historical_data_one_day_uses_regular_path(eow_data) -> None:
-    """Manual import keeps the regular path for a single day."""
-    with patch(
-        "custom_components.eyeonwater.coordinator.get_last_imported_time",
-        new_callable=AsyncMock,
-        return_value=None,
-    ):
-        await eow_data.setup()
-
-    with patch(
-        "custom_components.eyeonwater.coordinator.async_add_external_statistics",
-    ):
-        await eow_data.import_historical_data(days=1)
-
-    eow_data.meters[0].read_historical_data.assert_awaited_once()
-    eow_data.meters[0].read_historical_data_range_export.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_import_historical_data_days_gt_one_uses_native_export_unit(
-    eow_data,
-) -> None:
-    """Multi-day import forwards export_unit matching meter native units."""
-    with patch(
-        "custom_components.eyeonwater.coordinator.get_last_imported_time",
-        new_callable=AsyncMock,
-        return_value=None,
-    ):
-        await eow_data.setup()
-
-    eow_data.meters[0].native_unit_of_measurement = "cf"
-
-    with patch(
-        "custom_components.eyeonwater.coordinator.async_add_external_statistics",
-    ):
-        await eow_data.import_historical_data(days=3)
-
-    eow_data.meters[0].read_historical_data_range_export.assert_awaited_once_with(
-        client=eow_data.client,
-        days_to_load=3,
-        export_unit="Cubic Feet",
-    )
+# ---------- statistics from before 2.8.0 ----------
 
 
 @pytest.mark.asyncio
@@ -238,14 +167,14 @@ async def test_read_meters_imports_statistics(eow_data) -> None:
     with patch(
         "custom_components.eyeonwater.coordinator.get_last_imported_time",
         new_callable=AsyncMock,
-        return_value=None,
+        return_value=OLD_IMPORT,
     ):
         await eow_data.setup()
 
     with patch(
         "custom_components.eyeonwater.coordinator.async_add_external_statistics",
     ) as mock_import:
-        await eow_data.read_meters(days_to_load=3)
+        await eow_data.read_meters()
 
     call_args = mock_import.call_args[0]
     assert len(call_args) == 3  # (hass, metadata, statistics)
@@ -267,7 +196,7 @@ async def test_read_meters_skips_import_when_no_new_data(eow_data) -> None:
     with patch(
         "custom_components.eyeonwater.coordinator.async_add_external_statistics",
     ) as mock_import:
-        await eow_data.read_meters(days_to_load=3)
+        await eow_data.read_meters()
 
     mock_import.assert_not_called()
 
@@ -284,14 +213,14 @@ async def test_read_meters_imports_cost_stats_when_price_set(eow_data) -> None:
     with patch(
         "custom_components.eyeonwater.coordinator.get_last_imported_time",
         new_callable=AsyncMock,
-        return_value=None,
+        return_value=OLD_IMPORT,
     ):
         await eow_data.setup()
 
     with patch(
         "custom_components.eyeonwater.coordinator.async_add_external_statistics",
     ) as mock_import:
-        await eow_data.read_meters(days_to_load=3)
+        await eow_data.read_meters()
 
     # Should be called twice: once for water stats, once for cost stats
     assert mock_import.call_count == 2
@@ -306,14 +235,14 @@ async def test_read_meters_skips_cost_stats_when_no_price(eow_data) -> None:
     with patch(
         "custom_components.eyeonwater.coordinator.get_last_imported_time",
         new_callable=AsyncMock,
-        return_value=None,
+        return_value=OLD_IMPORT,
     ):
         await eow_data.setup()
 
     with patch(
         "custom_components.eyeonwater.coordinator.async_add_external_statistics",
     ) as mock_import:
-        await eow_data.read_meters(days_to_load=3)
+        await eow_data.read_meters()
 
     # Only water stats, no cost stats
     mock_import.assert_called_once()
@@ -328,108 +257,17 @@ async def test_read_meters_skips_cost_stats_when_no_currency(eow_data) -> None:
     with patch(
         "custom_components.eyeonwater.coordinator.get_last_imported_time",
         new_callable=AsyncMock,
-        return_value=None,
+        return_value=OLD_IMPORT,
     ):
         await eow_data.setup()
 
     with patch(
         "custom_components.eyeonwater.coordinator.async_add_external_statistics",
     ) as mock_import:
-        await eow_data.read_meters(days_to_load=3)
+        await eow_data.read_meters()
 
     # Only water stats, no cost stats
     mock_import.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_import_historical_data_includes_cost_stats(eow_data) -> None:
-    """import_historical_data should also import cost stats if price is set."""
-    eow_data._config_entry.options = {"unit_price": 0.01}
-    eow_data.hass.config.currency = "EUR"
-
-    with patch(
-        "custom_components.eyeonwater.coordinator.get_last_imported_time",
-        new_callable=AsyncMock,
-        return_value=None,
-    ):
-        await eow_data.setup()
-
-    with patch(
-        "custom_components.eyeonwater.coordinator.async_add_external_statistics",
-    ) as mock_import:
-        await eow_data.import_historical_data(days=30)
-
-    eow_data.meters[0].read_historical_data_range_export.assert_awaited_once()
-    eow_data.meters[0].read_historical_data.assert_not_awaited()
-    # Water + cost
-    assert mock_import.call_count == 2
-
-
-@pytest.mark.asyncio
-async def test_import_historical_data_continues_on_api_error(eow_data) -> None:
-    """import_historical_data should log and skip meters that fail."""
-    with patch(
-        "custom_components.eyeonwater.coordinator.get_last_imported_time",
-        new_callable=AsyncMock,
-        return_value=None,
-    ):
-        await eow_data.setup()
-
-    eow_data.meters[0].read_historical_data_range_export.side_effect = (
-        EyeOnWaterAPIError(
-            "empty response",
-        )
-    )
-
-    with patch(
-        "custom_components.eyeonwater.coordinator.async_add_external_statistics",
-    ) as mock_import:
-        # Should NOT raise
-        await eow_data.import_historical_data(days=30)
-
-    mock_import.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_import_historical_data_advances_watermark(eow_data) -> None:
-    """Points imported by the service should not be re-imported by polling."""
-    with patch(
-        "custom_components.eyeonwater.coordinator.get_last_imported_time",
-        new_callable=AsyncMock,
-        return_value=None,
-    ):
-        await eow_data.setup()
-
-    with patch(
-        "custom_components.eyeonwater.coordinator.async_add_external_statistics",
-    ):
-        await eow_data.import_historical_data(days=30)
-
-    with patch(
-        "custom_components.eyeonwater.coordinator.async_add_external_statistics",
-    ) as mock_import:
-        await eow_data.read_meters(days_to_load=3)
-
-    mock_import.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_import_historical_data_keeps_newer_watermark(eow_data) -> None:
-    """Importing an older range must not move the watermark backwards."""
-    last_time = datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)
-    with patch(
-        "custom_components.eyeonwater.coordinator.get_last_imported_time",
-        new_callable=AsyncMock,
-        return_value=last_time,
-    ):
-        await eow_data.setup()
-
-    with patch(
-        "custom_components.eyeonwater.coordinator.async_add_external_statistics",
-    ):
-        await eow_data.import_historical_data(days=30)
-
-    assert eow_data._last_imported_times[eow_data.meters[0].meter_id] == last_time
 
 
 # ---------- display unit ----------
@@ -443,14 +281,14 @@ async def test_read_meters_uses_display_unit(eow_data) -> None:
     with patch(
         "custom_components.eyeonwater.coordinator.get_last_imported_time",
         new_callable=AsyncMock,
-        return_value=None,
+        return_value=OLD_IMPORT,
     ):
         await eow_data.setup()
 
     with patch(
         "custom_components.eyeonwater.coordinator.async_add_external_statistics",
     ) as mock_import:
-        await eow_data.read_meters(days_to_load=3)
+        await eow_data.read_meters()
 
     mock_import.assert_called_once()
     metadata = mock_import.call_args[0][1]
@@ -458,10 +296,8 @@ async def test_read_meters_uses_display_unit(eow_data) -> None:
 
 
 @pytest.mark.asyncio
-async def test_import_historical_data_uses_display_unit(eow_data) -> None:
-    """import_historical_data should respect display_unit."""
-    eow_data._config_entry.options = {"display_unit": "m\u00b3"}
-
+async def test_read_meters_does_not_create_old_statistics(eow_data) -> None:
+    """New installs only have the statistics of the sensor."""
     with patch(
         "custom_components.eyeonwater.coordinator.get_last_imported_time",
         new_callable=AsyncMock,
@@ -472,10 +308,49 @@ async def test_import_historical_data_uses_display_unit(eow_data) -> None:
     with patch(
         "custom_components.eyeonwater.coordinator.async_add_external_statistics",
     ) as mock_import:
-        await eow_data.import_historical_data(days=30)
+        await eow_data.read_meters()
 
-    eow_data.meters[0].read_historical_data_range_export.assert_awaited_once()
-    eow_data.meters[0].read_historical_data.assert_not_awaited()
-    mock_import.assert_called_once()
-    metadata = mock_import.call_args[0][1]
-    assert metadata["unit_of_measurement"] == "m\u00b3"
+    mock_import.assert_not_called()
+    assert not eow_data.has_legacy_statistics
+
+
+# ---------- history of the sensor ----------
+
+
+@pytest.mark.asyncio
+async def test_read_meters_passes_readings_to_history(eow_data) -> None:
+    """The poll covers the days the importer asks for."""
+    with patch(
+        "custom_components.eyeonwater.coordinator.get_last_imported_time",
+        new_callable=AsyncMock,
+        return_value=None,
+    ):
+        await eow_data.setup()
+    meter = eow_data.meters[0]
+
+    await eow_data.read_meters()
+
+    meter.read_historical_data.assert_awaited_once_with(
+        client=eow_data.client,
+        days_to_load=4,
+    )
+    eow_data.history.async_update.assert_awaited_once_with(
+        meter,
+        meter.read_historical_data.return_value,
+    )
+
+
+@pytest.mark.asyncio
+async def test_action_continues_after_failing_meter(eow_data) -> None:
+    """All meters are handled before the user sees the error."""
+    first, second = MagicMock(), MagicMock()
+    eow_data.meters = [first, second]
+    eow_data.history.async_import_days.side_effect = [HomeAssistantError("bad"), None]
+
+    with pytest.raises(HomeAssistantError, match="bad"):
+        await eow_data.import_historical_data(30)
+
+    assert eow_data.history.async_import_days.await_args_list == [
+        call(first, 30),
+        call(second, 30),
+    ]

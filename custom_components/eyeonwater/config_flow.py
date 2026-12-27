@@ -14,7 +14,13 @@ from homeassistant.core import callback
 from homeassistant.helpers import aiohttp_client
 from pyonwater import Account, Client, EyeOnWaterAPIError, EyeOnWaterAuthError
 
-from .const import CONF_DISPLAY_UNIT, CONF_PREFER_NEW_SEARCH, CONF_UNIT_PRICE, DOMAIN
+from .const import (
+    CONF_DISPLAY_UNIT,
+    CONF_PREFER_NEW_SEARCH,
+    CONF_UNIT_PRICE,
+    DATA_SMART_METER,
+    DOMAIN,
+)
 from .statistic_helper import DISPLAY_UNIT_OPTIONS
 
 if TYPE_CHECKING:
@@ -200,25 +206,31 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             False,
         )
 
-        return self.async_show_form(
-            step_id="init",
-            data_schema=vol.Schema(
-                {
-                    vol.Optional(
-                        CONF_UNIT_PRICE,
-                        description={"suggested_value": current_price},
-                    ): vol.All(vol.Coerce(float), vol.Range(min=0)),
-                    vol.Optional(
-                        CONF_DISPLAY_UNIT,
-                        description={"suggested_value": current_display_unit},
-                    ): vol.In(DISPLAY_UNIT_OPTIONS),
-                    vol.Optional(
-                        CONF_PREFER_NEW_SEARCH,
-                        default=current_prefer_new_search,
-                    ): bool,
-                },
-            ),
-        )
+        schema: dict[vol.Marker, Any] = {}
+        if self._has_legacy_statistics():
+            schema[
+                vol.Optional(
+                    CONF_UNIT_PRICE,
+                    description={"suggested_value": current_price},
+                )
+            ] = vol.All(vol.Coerce(float), vol.Range(min=0))
+            schema[
+                vol.Optional(
+                    CONF_DISPLAY_UNIT,
+                    description={"suggested_value": current_display_unit},
+                )
+            ] = vol.In(DISPLAY_UNIT_OPTIONS)
+        schema[
+            vol.Optional(CONF_PREFER_NEW_SEARCH, default=current_prefer_new_search)
+        ] = bool
+        return self.async_show_form(step_id="init", data_schema=vol.Schema(schema))
+
+    def _has_legacy_statistics(self) -> bool:
+        """Price and unit only apply to the statistics from before 2.8.0."""
+        entry_data = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id)
+        if entry_data is None:
+            return True
+        return bool(entry_data[DATA_SMART_METER].has_legacy_statistics)
 
 
 class CannotConnect(exceptions.HomeAssistantError):

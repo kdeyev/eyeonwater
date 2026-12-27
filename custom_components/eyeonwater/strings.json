@@ -29,13 +29,13 @@
     "step": {
       "init": {
         "data": {
-          "unit_price": "Price per unit of water",
-          "display_unit": "Statistics display unit",
+          "unit_price": "Price per unit of water (old statistics)",
+          "display_unit": "Display unit (old statistics)",
           "prefer_new_search": "Use API-based meter discovery"
         },
         "data_description": {
-          "unit_price": "The cost per unit of water (e.g., per gallon or per cubic foot). Set to 0 or leave empty to disable cost tracking.",
-          "display_unit": "Unit of measurement for water statistics in the Energy Dashboard. Leave empty to use the meter's native unit.",
+          "unit_price": "Only for the old `eyeonwater:` cost statistic, which will be removed in a later version. It is the price per native unit of the meter. Set the price of the water sensor in the Energy Dashboard instead.",
+          "display_unit": "Only for the old `eyeonwater:` statistics, which will be removed in a later version. Choose the unit of the water sensor in its own settings instead.",
           "prefer_new_search": "Use the newer API endpoint for meter discovery instead of the legacy dashboard. Enable this only if the default method does not find your meters."
         }
       }
@@ -68,6 +68,55 @@
       "devicealert": {
         "name": "Device Alert"
       }
+    }
+  },
+  "services": {
+    "import_historical_data": {
+      "name": "Import historical data",
+      "description": "Downloads detailed hourly history and merges it into the statistics of the water sensor. You can run it as often as you want, for any range.",
+      "fields": {
+        "days": {
+          "name": "Days",
+          "description": "Number of days of history, counted back from today."
+        }
+      }
+    },
+    "rebuild_statistics": {
+      "name": "Rebuild statistics",
+      "description": "Deletes the statistics of the water sensor and creates them again from downloaded history. History older than the given number of days is lost.",
+      "fields": {
+        "days": {
+          "name": "Days",
+          "description": "Number of days of history, counted back from today."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "No EyeOnWater account is loaded."
+    },
+    "not_ready": {
+      "message": "Home Assistant has not recorded meter {meter} yet. Wait about 10 minutes after a restart and check that the sensor is enabled and not excluded from the recorder."
+    },
+    "download_failed": {
+      "message": "Could not download history for meter {meter}: {reason}"
+    },
+    "no_history": {
+      "message": "There was no history to import for meter {meter}."
+    },
+    "readings_mismatch": {
+      "message": "The history of meter {meter} does not fit its current reading, so nothing was changed: {reason}"
+    }
+  },
+  "issues": {
+    "switch_energy_source": {
+      "title": "Use the water sensor in the Energy Dashboard",
+      "description": "`{sensor}` now contains your detailed hourly history. The old statistic `{old_statistic}` will be removed in a later version.\n\n1. Go to **Settings** > **Dashboards** > **Energy** and edit your water source.\n2. **Replace** `{old_statistic}` with `{sensor}`. Do not add it as a second source, or your water is counted twice.\n3. If you track costs, choose a fixed price or a price entity there. Costs of the past are not carried over.\n\nThis message disappears by itself after you have switched."
+    },
+    "mixed_units": {
+      "title": "Old water history could not be copied",
+      "description": "The old statistic `{old_statistic}` contains readings in different units, so it was not copied to `{sensor}`. The last 30 days are downloaded instead.\n\nTo get older history, run the action **EyeOnWater: Import historical data** with the number of days you need."
     }
   }
 }

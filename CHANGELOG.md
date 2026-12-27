@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.8.0-beta.1
+
+### ⚠️ Breaking changes
+
+**Back up Home Assistant before you install this version.** It writes to your long-term statistics. Then follow [Upgrading to v2.8](docs/migration-v2.8.md).
+
+1. **You have to change your Energy Dashboard.** Replace `eyeonwater:water_meter_*` with `sensor.water_meter_*`. Do not add the sensor next to the old source, or your water is counted twice. A notice under Repairs reminds you.
+2. **Cost is set up differently.** Set a fixed price or a price entity on the water source in the Energy Dashboard. **Past costs are not carried over**, and imported history has no cost.
+3. **The `eyeonwater:water_meter_*` and `eyeonwater:water_cost_*` statistics will be removed in a later version.** During 2.8.x they keep working, unchanged, for existing users. New installations do not get them, nor the unit price and display unit options.
+4. **`import_historical_data` works differently.** It writes to the sensor instead of the old statistics, covers all accounts, needs at least 1 day, and now fails with an error if nothing could be imported. Check automations that use it.
+
+### Changed
+
+- **One sensor for everything.** `sensor.water_meter_*` now shows the current reading *and* holds your detailed hourly history.
+
+### Added
+
+- Existing history is copied to the sensor once after the upgrade. New installations download the last 30 days.
+- Action `rebuild_statistics` replaces damaged statistics of the sensor with downloaded history.
+
+### Fixed
+
+- **No more spikes from late data.** Imported totals now start where Home Assistant's own do. Before, the first imported hour showed the usage of the meter's whole life, and mixing imported and recorded hours caused the negative bars of [#30](https://github.com/kdeyev/eyeonwater/issues/30).
+- Hours that EyeOnWater publishes more than two days late are no longer skipped, and longer outages are filled in.
+- A replaced meter no longer shows as negative usage.
+
 ## 2.7.15
 
 ### Fixed

@@ -141,12 +141,6 @@ def _make_hass() -> MagicMock:
 
 
 @pytest.fixture
-def hass() -> MagicMock:
-    """Provide a mock HomeAssistant instance."""
-    return _make_hass()
-
-
-@pytest.fixture
 def mock_meter() -> MagicMock:
     """Provide a single fake meter."""
     return _make_meter()

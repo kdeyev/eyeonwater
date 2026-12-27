@@ -2,11 +2,19 @@
 
 import logging
 
+import homeassistant.helpers.config_validation as cv
+import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryNotReady,
+    HomeAssistantError,
+    ServiceValidationError,
+)
 from homeassistant.helpers import debounce
+from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from pyonwater import EyeOnWaterAuthError, EyeOnWaterException
 
@@ -19,13 +27,59 @@ from .const import (
     IMPORT_HISTORICAL_DATA_DAYS_DEFAULT,
     IMPORT_HISTORICAL_DATA_DAYS_NAME,
     IMPORT_HISTORICAL_DATA_SERVICE_NAME,
+    REBUILD_STATISTICS_SERVICE_NAME,
     SCAN_INTERVAL,
 )
 from .coordinator import EyeOnWaterData
+from .history import async_remove_history
 
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+_DAYS_SCHEMA = vol.Schema(
+    {
+        vol.Optional(
+            IMPORT_HISTORICAL_DATA_DAYS_NAME,
+            default=IMPORT_HISTORICAL_DATA_DAYS_DEFAULT,
+        ): vol.All(vol.Coerce(int), vol.Range(min=1)),
+    },
+)
+
+
+async def async_setup(hass: HomeAssistant, _: ConfigType) -> bool:
+    """Register the actions. They cover the meters of all accounts."""
+
+    def _accounts() -> list[EyeOnWaterData]:
+        accounts = [
+            data[DATA_SMART_METER] for data in hass.data.get(DOMAIN, {}).values()
+        ]
+        if not accounts:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="not_loaded",
+            )
+        return accounts
+
+    async def _async_handle(call: ServiceCall) -> None:
+        errors: list[HomeAssistantError] = []
+        for account in _accounts():
+            if call.service == REBUILD_STATISTICS_SERVICE_NAME:
+                action = account.rebuild_statistics
+            else:
+                action = account.import_historical_data
+            try:
+                await action(call.data[IMPORT_HISTORICAL_DATA_DAYS_NAME])
+            except HomeAssistantError as err:
+                errors.append(err)
+        if errors:
+            raise errors[0]
+
+    for name in (IMPORT_HISTORICAL_DATA_SERVICE_NAME, REBUILD_STATISTICS_SERVICE_NAME):
+        hass.services.async_register(DOMAIN, name, _async_handle, schema=_DAYS_SCHEMA)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -62,12 +116,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     async def async_update_data() -> EyeOnWaterData:
         _LOGGER.debug("Fetching latest data")
-        await eye_on_water_data.read_meters(days_to_load=3)
+        await eye_on_water_data.read_meters()
         return eye_on_water_data
 
     coordinator = DataUpdateCoordinator(
         hass,
         _LOGGER,
+        config_entry=entry,
         name="EyeOnWater",
         update_method=async_update_data,
         update_interval=SCAN_INTERVAL,
@@ -88,20 +143,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await coordinator.async_config_entry_first_refresh()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    async def async_service_handler(call: ServiceCall) -> None:
-        days = call.data.get(
-            IMPORT_HISTORICAL_DATA_DAYS_NAME,
-            IMPORT_HISTORICAL_DATA_DAYS_DEFAULT,
-        )
-        _LOGGER.info("Historical import requested: %d days", days)
-        await eye_on_water_data.import_historical_data(days)
-
-    hass.services.async_register(
-        DOMAIN,
-        IMPORT_HISTORICAL_DATA_SERVICE_NAME,
-        async_service_handler,
-    )
-
     return True
 
 
@@ -112,3 +153,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.data[DOMAIN].pop(entry.entry_id)
 
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Forget what was imported for a removed config entry."""
+    await async_remove_history(hass, entry.entry_id)

@@ -390,6 +390,48 @@ async def test_import_historical_data_continues_on_api_error(eow_data) -> None:
     mock_import.assert_not_called()
 
 
+@pytest.mark.asyncio
+async def test_import_historical_data_advances_watermark(eow_data) -> None:
+    """Points imported by the service should not be re-imported by polling."""
+    with patch(
+        "custom_components.eyeonwater.coordinator.get_last_imported_time",
+        new_callable=AsyncMock,
+        return_value=None,
+    ):
+        await eow_data.setup()
+
+    with patch(
+        "custom_components.eyeonwater.coordinator.async_add_external_statistics",
+    ):
+        await eow_data.import_historical_data(days=30)
+
+    with patch(
+        "custom_components.eyeonwater.coordinator.async_add_external_statistics",
+    ) as mock_import:
+        await eow_data.read_meters(days_to_load=3)
+
+    mock_import.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_import_historical_data_keeps_newer_watermark(eow_data) -> None:
+    """Importing an older range must not move the watermark backwards."""
+    last_time = datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)
+    with patch(
+        "custom_components.eyeonwater.coordinator.get_last_imported_time",
+        new_callable=AsyncMock,
+        return_value=last_time,
+    ):
+        await eow_data.setup()
+
+    with patch(
+        "custom_components.eyeonwater.coordinator.async_add_external_statistics",
+    ):
+        await eow_data.import_historical_data(days=30)
+
+    assert eow_data._last_imported_times[eow_data.meters[0].meter_id] == last_time
+
+
 # ---------- display unit ----------
 
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.7.14-beta.1
+
+### Fixed
+
+- **Historical imports now work for meters whose export CSVs use a decimal comma** (for example `11,265`). Previously every row was skipped with "could not convert string to float" ([#195](https://github.com/kdeyev/eyeonwater/issues/195), [kdeyev/pyonwater#72](https://github.com/kdeyev/pyonwater/pull/72)). `pyonwater` detects the decimal separator from the whole file. If the file is ambiguous, it picks the interpretation closest to the meter's current reading.
+- **The next poll no longer re-imports data that `eyeonwater.import_historical_data` just imported.** The service now advances the same import watermark that polling uses. It only moves the watermark forward, so importing an older range doesn't cause newer points to be re-imported. Thanks to @disforw ([#177](https://github.com/kdeyev/eyeonwater/pull/177)).
+- **No more nightly "Empty response from API … on <today>" warnings.** An empty response for today is normal until the day's readings are posted, so it is now logged at debug level. Empty responses for past days still log a warning ([kdeyev/pyonwater#71](https://github.com/kdeyev/pyonwater/pull/71)). Thanks to @meeowgler.
+
+### Changed
+
+- `pyonwater` 0.3.42 → **0.3.45**. Version 0.3.45 also lets callers choose the aggregation and units for `Meter.read_historical_data` ([kdeyev/pyonwater#65](https://github.com/kdeyev/pyonwater/pull/65)). The defaults are unchanged, and the integration still imports hourly data.
+
 ## 2.7.13
 
 First stable release since 2.7.12. **Upgrade if you run Home Assistant 2026.11 or newer**: 2.7.12 can no longer import statistics there. This release collects 2.7.13-beta.1 through beta.4, whose individual entries follow.

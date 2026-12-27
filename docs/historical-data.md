@@ -1,98 +1,42 @@
-# Historical Data Import & Architecture
+# Historical Data
 
-## Importing Historical Data
+## Importing history
 
-The integration can backfill days, weeks, or months of past water usage after installation. This is especially useful for populating the Energy Dashboard immediately rather than waiting for data to accumulate.
+New installations download the last 30 days automatically, about 20 minutes after the setup. To get more:
 
-### How to Import
-
-1. Go to **Developer Tools** → **Services**.
-2. Select the **EyeOnWater: import_historical_data** service.
-3. Set the number of **days** to import (e.g., `365` for a full year).
-4. Click **Call Service**.
+1. Go to **Developer Tools** → **Actions**.
+2. Select **EyeOnWater: Import historical data**.
+3. Enter the number of **days**, for example `365`, and run the action.
 
 ![Import Historical Data service](img/08-import-historical-data.png)
 
-The import runs in the background. Depending on the number of days, it may take a few minutes. After it completes, the Energy Dashboard will show historical data immediately.
+You can run it as often as you want and for any range. Overlapping hours are updated, not duplicated. If something goes wrong, the action shows the reason.
 
-> **Tip:** You can run this service as many times as you want. It is safe to re-import overlapping time ranges — existing data points are updated, not duplicated.
+## Rebuilding damaged statistics
 
----
+**EyeOnWater: Rebuild statistics** deletes the statistics of the water sensor and creates them again from downloaded history. Use it only if the Energy Dashboard shows wrong values that an import does not correct.
 
-## Architecture: How Retroactive Statistics Work
+- **History older than the number of days you enter is lost.**
+- Nothing is deleted if the download fails.
+- The new history appears about 20 minutes later.
 
-This section explains **why** this integration uses a different approach than most HA sensors, and how it solves the problem of retroactive data.
+## How it works
 
-### The Problem
+EyeOnWater updates the current reading often, but publishes detailed hourly readings up to two days later. Home Assistant expects sensors to report what happens now, so late readings need special care:
 
-Most Home Assistant sensors report data in **real time** — the sensor value represents "right now." HA's statistics system is built around this assumption: it samples sensor states periodically and compiles hourly/daily aggregates.
+1. Home Assistant records the **current reading** of `sensor.water_meter_xxxxx` and calculates usage from it, as for any meter.
+2. When the **detailed readings** arrive, the integration replaces the rough hourly values. The total stays the same, only the split between hours changes.
+3. When you import **older history**, the integration adds it in front and raises all later totals by the same amount.
 
-EyeOnWater is different. The water meter records readings constantly, but EyeOnWater's cloud API delivers data **retroactively** — readings for 12 PM–6 PM may only become available at 8 PM. This creates a fundamental conflict:
+### Why there were negative spikes
 
-```
-Timeline:
-  12:00  13:00  14:00  15:00  16:00  17:00  18:00  19:00  20:00
-  ├──────────── Data for this period ───────────┤
-                                                        │
-                                                  Available here
-```
+For every hour, Home Assistant stores the meter reading and a running total of the usage. The total starts at 0 when it sees the meter for the first time. Early versions imported the *meter reading* as total. Where imported and recorded hours met, the total fell by the whole meter reading, which showed as a huge negative bar ([#30](https://github.com/kdeyev/eyeonwater/issues/30)).
 
-When a sensor with `state_class: total_increasing` imports retroactive data, HA's statistics pipeline interprets the time-shifted readings as negative consumption — because the sum for earlier hours appears to decrease relative to later readings it already compiled.
+Versions 2.6 and 2.7 avoided this with a second, separate statistic. Since 2.8 the imported hours use the same starting point as Home Assistant, so one sensor is enough.
 
-**Result:** Negative water usage spikes in the Energy Dashboard.
+### Safeguards
 
-This is discussed upstream: [home-assistant/architecture#964](https://github.com/home-assistant/architecture/discussions/964) — _Delayed data sensors_.
-
-### The Solution: External Statistics
-
-Instead of fighting HA's real-time statistics pipeline, this integration bypasses it entirely using **external statistics** — a separate HA API designed for exactly this use case.
-
-```
-┌─────────────────────────────────────────────────┐
-│                 EyeOnWater API                  │
-│          (retroactive hourly readings)          │
-└─────────────────┬───────────────────────────────┘
-                  │
-                  ▼
-┌─────────────────────────────────────────────────┐
-│           EyeOnWater Integration                │
-│                                                 │
-│  ┌───────────────────┐  ┌────────────────────┐  │
-│  │   Live Sensor      │  │ External Statistics│  │
-│  │   sensor.water_    │  │ eyeonwater:water_  │  │
-│  │   meter_xxxxx      │  │ meter_xxxxx        │  │
-│  │                    │  │                    │  │
-│  │ • Display only     │  │ • Hourly usage     │  │
-│  │ • No state_class   │  │ • Retroactive OK   │  │
-│  │ • Current reading  │  │ • Energy Dashboard │  │
-│  └───────────────────┘  └────────────────────┘  │
-│                          ┌────────────────────┐  │
-│                          │ Cost Statistics    │  │
-│                          │ eyeonwater:water_  │  │
-│                          │ cost_xxxxx         │  │
-│                          │                    │  │
-│                          │ • Hourly cost      │  │
-│                          │ • Needs unit price │  │
-│                          └────────────────────┘  │
-└─────────────────────────────────────────────────┘
-```
-
-### How the pieces fit together
-
-| Component | Statistic ID | Purpose |
-|-----------|-------------|---------|
-| **Live sensor** | `sensor.water_meter_xxxxx` | Real-time meter reading for display in dashboards and automations |
-| **Water statistic** | `eyeonwater:water_meter_xxxxx` | Accurate hourly usage for the Energy Dashboard |
-| **Cost statistic** | `eyeonwater:water_cost_xxxxx` | Hourly cost data (requires [unit price configuration](configuration.md#configuring-water-cost-options-flow)) |
-
-### Why the live sensor has no `state_class`
-
-The live sensor intentionally has **no `state_class`** attribute. This prevents HA from automatically compiling statistics for it, which would conflict with the external statistics imported from EyeOnWater. All statistics come exclusively from the integration's retroactive imports — no conflicts, no negative values.
-
-### Data flow summary
-
-1. **Every polling cycle** (~30 min): the integration fetches the latest readings from EyeOnWater's API.
-2. **New hourly data points** are imported as external statistics under `eyeonwater:water_meter_xxxxx`.
-3. If a **unit price** is configured, corresponding cost statistics are imported under `eyeonwater:water_cost_xxxxx`.
-4. The **live sensor** is updated with the latest cumulative meter reading.
-5. On-demand: the `import_historical_data` service fetches and imports older data in bulk.
+- Only hours that Home Assistant has finished are imported. Otherwise it could lose that hour for all sensors.
+- Detailed readings that are newer than the current reading have to wait.
+- Detailed readings that do not fit the current reading at all are not imported, and a warning is logged. This is normal for a few days after your meter was replaced.
+- After an outage, missing hours are downloaded.

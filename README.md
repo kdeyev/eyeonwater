@@ -13,7 +13,7 @@ Track your **water usage** directly in Home Assistant using the [EyeOnWater](htt
 ### Key Features
 
 - **Energy Dashboard integration** — hourly water consumption statistics with full history
-- **Water cost tracking** — multiply usage by your unit price for cost statistics
+- **Water cost tracking** — set a price in the Energy Dashboard
 - **Historical data import** — backfill days/weeks/months of data on demand
 - **Diagnostic sensors** — temperature, flow, battery, and signal strength
 - **US & Canada support** — works with `eyeonwater.com` and `eyeonwater.ca`
@@ -23,7 +23,7 @@ Track your **water usage** directly in Home Assistant using the [EyeOnWater](htt
 1. Add this repository to [HACS](https://hacs.xyz/docs/faq/custom_repositories/) as a custom integration.
 2. Install **EyeOnWater** from HACS → restart Home Assistant.
 3. Go to **Settings → Devices & Services → Add Integration → EyeOnWater** and enter your credentials.
-4. Add the `eyeonwater:water_meter_xxxxx` statistic to your **Energy Dashboard**.
+4. Add `sensor.water_meter_xxxxx` to your **Energy Dashboard**.
 
 See the [Installation guide](docs/installation.md) and [Configuration guide](docs/configuration.md) for detailed steps with screenshots.
 
@@ -34,22 +34,17 @@ See the [Installation guide](docs/installation.md) and [Configuration guide](doc
 | [Installation](docs/installation.md) | Install via HACS or manually |
 | [Configuration](docs/configuration.md) | Set up credentials, sensors, and options |
 | [Energy Dashboard](docs/energy-dashboard.md) | Add water consumption to HA Energy |
-| [Historical Data & Architecture](docs/historical-data.md) | Import past data — how retroactive statistics work |
+| [Historical Data & Architecture](docs/historical-data.md) | Import past data — how late readings are handled |
 | [Water Cost Tracking](docs/cost-tracking.md) | Track water costs in the Energy Dashboard |
+| [Upgrading to v2.8](docs/migration-v2.8.md) | One sensor for everything: what to change |
 | [Upgrading to v2.6](docs/migration-v2.6.md) | Breaking changes and migration steps |
 | [Troubleshooting](docs/troubleshooting.md) | Common issues and solutions |
 
 ## How It Works
 
-This integration uses Home Assistant's **external statistics** API to import accurate hourly water data from EyeOnWater under a dedicated `eyeonwater:` namespace:
+There is one sensor per meter, `sensor.water_meter_xxxxx`. It shows the current reading, and Home Assistant records its usage. EyeOnWater publishes hourly details up to two days later. The integration then merges them into the history of the same sensor, so every hour shows its real usage. See [Historical Data](docs/historical-data.md#how-it-works).
 
-| Component | ID | Purpose |
-|---|---|---|
-| Live sensor | `sensor.water_meter_xxxxx` | Real-time meter reading |
-| Water statistic | `eyeonwater:water_meter_xxxxx` | Energy Dashboard — hourly usage |
-| Cost statistic | `eyeonwater:water_cost_xxxxx` | Energy Dashboard — hourly cost |
-
-The live sensor has no `state_class`, so HA does not auto-compile statistics for it — all data flows through external statistics, avoiding the [negative-value spikes](https://github.com/kdeyev/eyeonwater/issues/30) caused by retroactive imports.
+> **Upgrading from 2.6 or 2.7?** Read [Upgrading to v2.8](docs/migration-v2.8.md) first.
 
 ## Contributing
 

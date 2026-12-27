@@ -1,6 +1,7 @@
 {
   "domain": "eyeonwater",
   "name": "EyeOnWater",
+  "after_dependencies": ["energy"],
   "codeowners": [],
   "config_flow": true,
   "dependencies": ["recorder"],
@@ -8,5 +9,5 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/kdeyev/eyeonwater/issues",
   "requirements": ["pyonwater==0.3.46"],
-  "version": "2.7.15"
+  "version": "2.8.0-beta.1"
 }

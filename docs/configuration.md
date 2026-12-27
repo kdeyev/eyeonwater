@@ -26,7 +26,7 @@ You don't need to configure these separately — they are picked up automaticall
 After successful setup you'll see:
 
 - **1 device** per water meter linked to your EyeOnWater account.
-- **1 primary sensor** (`sensor.water_meter_xxxxx`) — the current meter reading.
+- **1 primary sensor** (`sensor.water_meter_xxxxx`) — the current meter reading, with hourly history for the Energy Dashboard.
 - **Up to 10 diagnostic sensors** (only when the meter provides the data):
 
 | Sensor | Unit | Description |
@@ -46,19 +46,9 @@ After successful setup you'll see:
 
 ---
 
-## Configuring Water Cost (Options Flow)
+## Unit and price
 
-You can optionally configure a **unit price** to track water costs in the Energy Dashboard.
+- To see your water in **another unit**, open `sensor.water_meter_xxxxx`, go to its settings and choose a unit of measurement.
+- To track **costs**, set a price in the Energy Dashboard. See [Water Cost Tracking](cost-tracking.md).
 
-1. Go to **Settings** → **Devices & Services** → **EyeOnWater**.
-2. Click **Configure** on the integration entry.
-3. Enter your **water unit price** — the cost per unit of water (e.g., `0.005` for $0.005 per gallon).
-4. Click **Submit**.
-
-![Options flow — unit price](img/04-options-flow-cost.png)
-
-The currency is automatically set from your Home Assistant configuration (`Settings` → `General` → `Currency`).
-
-> **Tip:** You can update the unit price at any time. Future imports will use the new price. To recalculate historical costs, use the [import_historical_data service](historical-data.md).
-
-For more details on cost tracking, see the [Water Cost Tracking guide](cost-tracking.md).
+If you upgraded from 2.6 or 2.7, **Configure** also shows a unit price and a display unit. They only apply to the old `eyeonwater:` statistics, see [Upgrading to v2.8](migration-v2.8.md).

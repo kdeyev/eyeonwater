@@ -1,11 +1,13 @@
 """EyeOnWater coordinator."""
 
 import logging
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from homeassistant.components.recorder.statistics import async_add_external_statistics
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import aiohttp_client
 from pyonwater import (
     Account,
@@ -15,6 +17,7 @@ from pyonwater import (
 )
 
 from .const import CONF_DISPLAY_UNIT, CONF_PREFER_NEW_SEARCH, CONF_UNIT_PRICE
+from .history import HistoryImporter
 from .statistic_helper import (
     convert_cost_statistic_data,
     convert_statistic_data,
@@ -49,6 +52,12 @@ class EyeOnWaterData:
         self.meters: list[Meter] = []
         self.hass = hass
         self._last_imported_times: dict[str, datetime.datetime | None] = {}
+        self.history = HistoryImporter(hass, config_entry.entry_id, self.client)
+
+    @property
+    def has_legacy_statistics(self) -> bool:
+        """Return whether ``eyeonwater:`` statistics exist from before 2.8.0."""
+        return any(self._last_imported_times.values())
 
     async def setup(self) -> None:
         """Fetch all of the user's meters."""
@@ -77,8 +86,9 @@ class EyeOnWaterData:
                 self.hass,
                 meter,
             )
+        await self.history.async_load()
 
-    async def read_meters(self, days_to_load: int = 3) -> list[Meter]:
+    async def read_meters(self) -> list[Meter]:
         """Read each meter."""
         for meter in self.meters:
             try:
@@ -90,10 +100,11 @@ class EyeOnWaterData:
                     exc,
                 )
 
+            points: list[DataPoint] = []
             try:
-                await meter.read_historical_data(
+                points = await meter.read_historical_data(
                     client=self.client,
-                    days_to_load=days_to_load,
+                    days_to_load=self.history.days_to_poll(meter),
                 )
             except Exception as exc:  # noqa: BLE001
                 _LOGGER.warning(
@@ -107,6 +118,15 @@ class EyeOnWaterData:
             except Exception as exc:  # noqa: BLE001
                 _LOGGER.warning(
                     "Failed to import statistics for %s: %s",
+                    meter.meter_id,
+                    exc,
+                )
+
+            try:
+                await self.history.async_update(meter, points)
+            except Exception as exc:  # noqa: BLE001
+                _LOGGER.warning(
+                    "Failed to import history for %s: %s",
                     meter.meter_id,
                     exc,
                 )
@@ -127,33 +147,19 @@ class EyeOnWaterData:
         )
         return volume_conversion_factor(native_unit, display_unit)
 
-    def _get_export_unit(self, meter: Meter) -> str:
-        """Return export-unit label matching the meter native unit."""
-        native_unit = getattr(
-            meter.native_unit_of_measurement,
-            "value",
-            str(meter.native_unit_of_measurement),
-        )
-        export_unit = {
-            "gal": "Gallons",
-            "cf": "Cubic Feet",
-            "cm": "Cubic Meters",
-        }.get(native_unit)
-        if export_unit is None:
-            _LOGGER.warning(
-                "Unsupported native unit %s for export-range import; defaulting export_unit to Gallons",
-                meter.native_unit_of_measurement,
-            )
-            return "Gallons"
-        return export_unit
-
     def _import_meter_statistics(self, meter: Meter) -> None:
-        """Filter and import new historical data points for a meter."""
+        """Keep the statistics from before 2.8.0 up to date.
+
+        They are only continued where they exist, unchanged, until users have
+        switched to the sensor.
+        """
         if not meter.last_historical_data:
             _LOGGER.debug("No historical data for meter %s", meter.meter_id)
             return
 
         last_imported = self._last_imported_times.get(meter.meter_id)
+        if last_imported is None:
+            return
         new_data = filter_newer_data(meter.last_historical_data, last_imported)
 
         if not new_data:
@@ -198,62 +204,26 @@ class EyeOnWaterData:
             currency,
         )
 
-    def _advance_last_imported_time(
-        self,
-        meter_id: str,
-        data: list[DataPoint],
-    ) -> None:
-        """Move the import watermark forward so polling skips imported points."""
-        newest = max(point.dt for point in data)
-        last_imported = self._last_imported_times.get(meter_id)
-        if last_imported is None or newest > last_imported:
-            self._last_imported_times[meter_id] = newest
-
     async def import_historical_data(self, days: int) -> None:
-        """Import historical data (service call)."""
+        """Import historical data (action)."""
+        await self._for_each_meter(self.history.async_import_days, days)
+
+    async def rebuild_statistics(self, days: int) -> None:
+        """Replace the sensor's statistics with downloaded history (action)."""
+        await self._for_each_meter(self.history.async_rebuild, days)
+
+    async def _for_each_meter(
+        self,
+        action: Callable[[Meter, int], Awaitable[None]],
+        days: int,
+    ) -> None:
+        """Run *action* for all meters, then raise the first error."""
+        errors: list[HomeAssistantError] = []
         for meter in self.meters:
             try:
-                if days > 1:
-                    # Export range is the bulk multi-day retrieval path; single-day
-                    # imports stay on the regular per-day consumption endpoint.
-                    data = await meter.read_historical_data_range_export(
-                        client=self.client,
-                        days_to_load=days,
-                        export_unit=self._get_export_unit(meter),
-                    )
-                else:
-                    data = await meter.read_historical_data(
-                        client=self.client,
-                        days_to_load=days,
-                    )
-            except Exception as exc:  # noqa: BLE001
-                _LOGGER.warning(
-                    "Failed to read historical data for meter %s: %s",
-                    meter.meter_id,
-                    exc,
-                )
-                continue
-
-            if not data:
-                _LOGGER.info("No historical data for meter %s", meter.meter_id)
-                continue
-
-            _LOGGER.info(
-                "%i historical data points will be imported for meter %s",
-                len(data),
-                meter.meter_id,
-            )
-            try:
-                factor = self._get_volume_factor(meter)
-                statistics = convert_statistic_data(data, factor)
-                metadata = get_statistic_metadata(meter, self._get_display_unit())
-                async_add_external_statistics(self.hass, metadata, statistics)
-
-                self._import_cost_statistics(meter, data)
-                self._advance_last_imported_time(meter.meter_id, data)
-            except Exception as exc:  # noqa: BLE001
-                _LOGGER.warning(
-                    "Failed to import statistics for meter %s: %s",
-                    meter.meter_id,
-                    exc,
-                )
+                await action(meter, days)
+            except HomeAssistantError as err:
+                _LOGGER.warning("Meter %s: %s", meter.meter_id, err)
+                errors.append(err)
+        if errors:
+            raise errors[0]

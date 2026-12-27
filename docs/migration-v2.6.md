@@ -1,5 +1,7 @@
 # Upgrading to v2.6.0
 
+> **This guide is outdated.** Since 2.8 the Energy Dashboard uses the sensor again. Follow [Upgrading to v2.8](migration-v2.8.md) instead.
+
 Version 2.6.0 introduces breaking changes to how water usage statistics are stored. **You must reconfigure your Energy Dashboard and re-import historical data after upgrading.**
 
 ## What Changed

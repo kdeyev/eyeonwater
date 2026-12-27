@@ -198,6 +198,17 @@ class EyeOnWaterData:
             currency,
         )
 
+    def _advance_last_imported_time(
+        self,
+        meter_id: str,
+        data: list[DataPoint],
+    ) -> None:
+        """Move the import watermark forward so polling skips imported points."""
+        newest = max(point.dt for point in data)
+        last_imported = self._last_imported_times.get(meter_id)
+        if last_imported is None or newest > last_imported:
+            self._last_imported_times[meter_id] = newest
+
     async def import_historical_data(self, days: int) -> None:
         """Import historical data (service call)."""
         for meter in self.meters:
@@ -239,6 +250,7 @@ class EyeOnWaterData:
                 async_add_external_statistics(self.hass, metadata, statistics)
 
                 self._import_cost_statistics(meter, data)
+                self._advance_last_imported_time(meter.meter_id, data)
             except Exception as exc:  # noqa: BLE001
                 _LOGGER.warning(
                     "Failed to import statistics for meter %s: %s",

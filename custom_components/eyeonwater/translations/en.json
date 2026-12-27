@@ -11,7 +11,7 @@
         },
         "step": {
             "user": {
-                "description": "Eye On Water configuration.",
+                "description": "EyeOnWater configuration.",
                 "title": "EyeOnWater Integration",
                 "data": {
                     "password": "Password",

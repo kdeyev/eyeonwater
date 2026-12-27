@@ -1,7 +1,7 @@
 
 [tool.poetry]
 name = "eyeonwater"
-version = "2.7.14-beta.1"
+version = "2.7.14"
 description = "EyeOnWater HomeAssistant Integration."
 authors = []
 license = "MIT"

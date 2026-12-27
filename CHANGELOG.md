@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.7.14
+
+### Fixed
+
+- **Historical imports now accept decimal commas** in readings and flow values, such as `11,265` ([#195](https://github.com/kdeyev/eyeonwater/issues/195)). If a previous import skipped rows, run `eyeonwater.import_historical_data` again for the affected period.
+- After a successful manual import, the next poll skips readings already imported. Importing an older range does not move the last imported time backwards ([#177](https://github.com/kdeyev/eyeonwater/pull/177)).
+- An empty response for today is logged at debug level while the utility is still posting readings. Missing data for earlier days still triggers a warning ([kdeyev/pyonwater#71](https://github.com/kdeyev/pyonwater/pull/71)).
+
+### Changed
+
+- `pyonwater` 0.3.42 → **0.3.45**. The integration still imports hourly data. There are no code changes since 2.7.14-beta.1.
+
 ## 2.7.14-beta.1
 
 ### Fixed

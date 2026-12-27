@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.7.15-beta.1
+
+### Fixed
+
+- Failed requests, validation errors and export failures no longer include raw response bodies in routine Home Assistant logs. Warnings for skipped CSV rows omit account and meter IDs ([kdeyev/pyonwater#73](https://github.com/kdeyev/pyonwater/pull/73)). **Debug logs may still contain personal information.** Redact them before sharing.
+- HACS and the English setup screen now use the same **EyeOnWater** spelling ([#199](https://github.com/kdeyev/eyeonwater/pull/199)). Thanks to @cybergrimes for both fixes.
+
+### Changed
+
+- `pyonwater` 0.3.45 → **0.3.46**.
+
 ## 2.7.14
 
 ### Fixed

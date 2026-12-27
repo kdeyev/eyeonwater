@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.7.15
+
+### Fixed
+
+- **More private error logs.** With `pyonwater` 0.3.46, failed requests, validation errors and export failures report what went wrong without including raw response bodies in routine logs. Skipped CSV row warnings omit account and meter IDs ([kdeyev/pyonwater#73](https://github.com/kdeyev/pyonwater/pull/73)). Redact personal information from debug logs before sharing them.
+- HACS and the English setup screen now both display **EyeOnWater** ([#199](https://github.com/kdeyev/eyeonwater/pull/199)). Thanks to @cybergrimes for both fixes.
+
+There are no code or dependency changes since 2.7.15-beta.1.
+
 ## 2.7.15-beta.1
 
 ### Fixed

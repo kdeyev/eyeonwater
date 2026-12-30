@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.8.0-beta.2
+
+### Fixed
+
+- **Leak, tamper, low battery and the other binary sensors now report the meter's flags.** They always showed "off", because updates never reached the state Home Assistant reads.
+
 ## 2.8.0-beta.1
 
 ### ⚠️ Breaking changes

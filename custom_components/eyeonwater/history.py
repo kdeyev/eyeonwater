@@ -457,12 +457,20 @@ class HistoryImporter:
 
         manager = await async_get_manager(self._hass)
         preferences: dict[str, Any] = dict(manager.data or {})
-        used = {
-            source.get("stat_energy_from")
-            for source in preferences.get("energy_sources", [])
-        } | {
-            device.get("stat_consumption")
-            for device in preferences.get("device_consumption_water", [])
+        if "sources" in preferences:
+            # Home Assistant 2027.1 renamed energy_sources and keeps the
+            # devices of every resource in one list.
+            sources = preferences["sources"]
+            water_devices = [
+                device
+                for device in preferences.get("devices", [])
+                if device.get("resource") == "water"
+            ]
+        else:
+            sources = preferences.get("energy_sources", [])
+            water_devices = preferences.get("device_consumption_water", [])
+        used = {source.get("stat_energy_from") for source in sources} | {
+            device.get("stat_consumption") for device in water_devices
         }
         if get_statistics_id(meter.meter_id) in used:
             self._create_issue(ISSUE_SWITCH_SOURCE, meter, statistic_id)

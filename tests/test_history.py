@@ -732,6 +732,51 @@ async def test_switch_notice_follows_energy_dashboard(
     assert not issues.async_get_issue(DOMAIN, issue_id)
 
 
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param(
+            {
+                "sources": [
+                    {
+                        "resource": "water",
+                        "type": "meter",
+                        "stat_energy_from": "eyeonwater:water_meter_m1",
+                    },
+                ],
+                "devices": [],
+            },
+            id="source",
+        ),
+        pytest.param(
+            {
+                "sources": [],
+                "devices": [
+                    {
+                        "resource": "water",
+                        "stat_consumption": "eyeonwater:water_meter_m1",
+                    },
+                ],
+            },
+            id="device",
+        ),
+    ],
+)
+async def test_switch_notice_reads_energy_dashboard_storage_2(
+    house: House,
+    energy: SimpleNamespace,
+    data: dict[str, list[dict[str, str]]],
+) -> None:
+    """Home Assistant 2027.1 keeps sources and devices under new keys."""
+    issues = ir.async_get(house.hass)
+    await house.run(0, 2)
+
+    energy.data = data
+    await house.poll([])
+    issue = issues.async_get_issue(DOMAIN, "switch_energy_source_uuid_1")
+    assert issue.translation_placeholders["sensor"] == house.sensor
+
+
 def test_energy_manager_exists() -> None:
     """The settings are read through this function."""
     assert asyncio.iscoroutinefunction(async_get_manager)

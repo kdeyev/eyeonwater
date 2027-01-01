@@ -44,6 +44,13 @@ class FakeFlags:
 
 
 @dataclass
+class FakeBattery:
+    """Fake meter battery data for testing."""
+
+    level: int | None = None
+
+
+@dataclass
 class FakeReading:
     """Fake meter reading data for testing."""
 
@@ -52,6 +59,7 @@ class FakeReading:
     hardware_version: str = "1.0"
     firmware_version: str = "2.0"
     flags: FakeFlags = field(default_factory=FakeFlags)
+    battery: FakeBattery | None = None
 
     def dict(self) -> dict[str, str]:
         """Return reading fields as a plain dict."""

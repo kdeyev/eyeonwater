@@ -10,7 +10,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfTemperature
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -50,6 +50,9 @@ async def async_setup_entry(
         sensors.append(EyeOnWaterSensor(meter, coordinator))
         if meter.meter_info.sensors and meter.meter_info.sensors.endpoint_temperature:
             sensors.append(EyeOnWaterTempSensor(meter, coordinator))
+        battery = meter.meter_info.reading.battery
+        if battery and battery.level is not None:
+            sensors.append(EyeOnWaterBatterySensor(meter, coordinator))
 
     async_add_entities(sensors, update_before_add=False)
 
@@ -93,6 +96,43 @@ class EyeOnWaterTempSensor(CoordinatorEntity, SensorEntity):
             return float(val) if val is not None else None
 
         return None
+
+
+class EyeOnWaterBatterySensor(CoordinatorEntity, SensorEntity):
+    """Battery level of the meter."""
+
+    _attr_has_entity_name = True
+    _attr_device_class = SensorDeviceClass.BATTERY
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(
+        self,
+        meter: pyonwater.Meter,
+        coordinator: DataUpdateCoordinator,
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator)
+        self.meter = meter
+        self._uuid = normalize_id(meter.meter_uuid)
+        self._id = normalize_id(meter.meter_id)
+
+        self._attr_unique_id = f"{self._uuid}_battery_level"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, self._uuid)},
+            name=f"{WATER_METER_NAME} {self._id}",
+            model=self.meter.meter_info.reading.model,
+            manufacturer=self.meter.meter_info.reading.customer_name,
+            hw_version=self.meter.meter_info.reading.hardware_version,
+            sw_version=self.meter.meter_info.reading.firmware_version,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        """Get the battery level."""
+        battery = self.meter.meter_info.reading.battery
+        return battery.level if battery else None
 
 
 class EyeOnWaterSensor(CoordinatorEntity, SensorEntity):

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.8.0-beta.4
+
+### Added
+
+- **Battery level sensor** (%), for meters that report it.
+
 ## 2.8.0-beta.3
 
 ### Fixed

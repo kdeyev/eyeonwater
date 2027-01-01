@@ -128,10 +128,8 @@ class EyeOnWaterBinarySensor(CoordinatorEntity, RestoreEntity, BinarySensorEntit
         self.meter = meter
         self._uuid = normalize_id(meter.meter_uuid)
         self._id = normalize_id(meter.meter_id)
-        self._state = False
-        self._available = False
         self._attr_unique_id = f"{description.key}_{self._uuid}"
-        self._attr_is_on = self._state
+        self._attr_is_on = False
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, self._uuid)},
             name=f"{WATER_METER_NAME} {self._id}",
@@ -150,20 +148,21 @@ class EyeOnWaterBinarySensor(CoordinatorEntity, RestoreEntity, BinarySensorEntit
         return bool(getattr(flags, self.entity_description.key, False))
 
     @callback
-    def _state_update(self) -> None:
+    def _handle_coordinator_update(self) -> None:
         """Call when the coordinator has an update."""
-        self._available = self.coordinator.last_update_success
-        if self._available:
-            self._state = self.get_flag()
+        if self.coordinator.last_update_success:
+            self._attr_is_on = self.get_flag()
         self.async_write_ha_state()
 
     async def async_added_to_hass(self) -> None:
-        """Subscribe to updates."""
-        self.async_on_remove(self.coordinator.async_add_listener(self._state_update))
+        """Subscribe to updates and set the initial state."""
+        await super().async_added_to_hass()
 
         if self.coordinator.last_update_success:
+            # The first refresh ran before this entity existed, so read the flag
+            # now instead of reporting "off" until the next poll.
+            self._attr_is_on = self.get_flag()
             return
 
         if last_state := await self.async_get_last_state():
-            self._state = last_state.state == "on"
-            self._available = True
+            self._attr_is_on = last_state.state == "on"

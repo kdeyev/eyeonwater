@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.7.16
+
+### Fixed
+
+- **Leak, tamper, low battery and the other binary sensors now report the meter's flags.** They always showed "off", whatever the meter reported, so leak alerts never worked ([#204](https://github.com/kdeyev/eyeonwater/pull/204)). If your meter has an active flag, the sensor turns on after the update, possibly for the first time. Thanks to @smcneece.
+
+There are no other changes since 2.7.15.
+
 ## 2.7.15
 
 ### Fixed

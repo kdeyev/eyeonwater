@@ -1,6 +1,6 @@
 """Tests for EyeOnWater binary sensor entities."""
 
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
@@ -166,3 +166,47 @@ class TestEyeOnWaterBinarySensor:
         for desc in FLAG_SENSORS:
             sensor = EyeOnWaterBinarySensor(meter, coordinator, desc)
             assert sensor.get_flag() is False
+
+    @pytest.mark.parametrize("key", [d.key for d in FLAG_SENSORS])
+    def test_is_on_follows_flag(self, coordinator: MagicMock, key: str) -> None:
+        """is_on must follow the meter flag on every coordinator update."""
+        sensor = _make_sensor(key, coordinator)
+        sensor.async_write_ha_state = MagicMock()
+        for value in (True, False):
+            setattr(sensor.meter.meter_info.reading.flags, key, value)
+            sensor._handle_coordinator_update()
+            assert sensor.is_on is value
+        assert sensor.async_write_ha_state.call_count == 2
+
+    def test_is_on_kept_when_update_fails(self, coordinator: MagicMock) -> None:
+        """A failed update must not change the last known state."""
+        sensor = _make_sensor("leak", coordinator)
+        sensor.async_write_ha_state = MagicMock()
+        sensor._attr_is_on = True
+        coordinator.last_update_success = False
+        sensor._handle_coordinator_update()
+        assert sensor.is_on is True
+
+    @pytest.mark.asyncio
+    async def test_active_flag_is_on_when_added(self, coordinator: MagicMock) -> None:
+        """An active flag is reported right away, not after the next poll."""
+        sensor = _make_sensor("leak", coordinator)
+        sensor.meter.meter_info.reading.flags.leak = True
+        await sensor.async_added_to_hass()
+        assert sensor.is_on is True
+        coordinator.async_add_listener.assert_called_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("restored", "expected"), [("on", True), ("off", False)])
+    async def test_restores_state_when_update_failed(
+        self,
+        coordinator: MagicMock,
+        restored: str,
+        expected: bool,
+    ) -> None:
+        """The last known state is restored when there is no fresh data."""
+        coordinator.last_update_success = False
+        sensor = _make_sensor("leak", coordinator)
+        sensor.async_get_last_state = AsyncMock(return_value=MagicMock(state=restored))
+        await sensor.async_added_to_hass()
+        assert sensor.is_on is expected

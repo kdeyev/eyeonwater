@@ -6,6 +6,7 @@ to compile each 5-minute period, as it does while running.
 
 import asyncio
 import datetime
+import time
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -550,6 +551,31 @@ async def test_upgrade_replaces_leftovers_of_old_versions(house: House) -> None:
     assert rows == {hour: pytest.approx(_usage(hour)) for hour in range(-299, 4)}
 
 
+async def test_upgrade_waits_for_pending_statistics(
+    house: House,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slow recorder must not make the old statistic look empty."""
+    house.importer._history(house.meter)["migrated"] = False
+    await house.run(0, 2)
+    run = recorder_tasks.ImportStatisticsTask.run
+
+    def _run_slowly(
+        self: recorder_tasks.ImportStatisticsTask,
+        instance: Recorder,
+    ) -> None:
+        time.sleep(0.3)
+        run(self, instance)
+
+    monkeypatch.setattr(recorder_tasks.ImportStatisticsTask, "run", _run_slowly)
+    _add_old_statistic(house, _details(-100, 0), UnitOfVolume.GALLONS)
+
+    await house.poll([])
+
+    assert set(await house.rows()) == set(range(-100, 2))
+    house.meter.read_historical_data_range_export.assert_not_awaited()
+
+
 async def test_mixed_units_are_not_copied(house: House) -> None:
     """There is no way to tell which readings are right."""
     house.importer._history(house.meter)["migrated"] = False
@@ -730,6 +756,51 @@ async def test_switch_notice_follows_energy_dashboard(
     source["stat_energy_from"] = house.sensor
     await house.poll([])
     assert not issues.async_get_issue(DOMAIN, issue_id)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param(
+            {
+                "sources": [
+                    {
+                        "resource": "water",
+                        "type": "meter",
+                        "stat_energy_from": "eyeonwater:water_meter_m1",
+                    },
+                ],
+                "devices": [],
+            },
+            id="source",
+        ),
+        pytest.param(
+            {
+                "sources": [],
+                "devices": [
+                    {
+                        "resource": "water",
+                        "stat_consumption": "eyeonwater:water_meter_m1",
+                    },
+                ],
+            },
+            id="device",
+        ),
+    ],
+)
+async def test_switch_notice_reads_energy_dashboard_storage_2(
+    house: House,
+    energy: SimpleNamespace,
+    data: dict[str, list[dict[str, str]]],
+) -> None:
+    """Home Assistant 2027.1 keeps sources and devices under new keys."""
+    issues = ir.async_get(house.hass)
+    await house.run(0, 2)
+
+    energy.data = data
+    await house.poll([])
+    issue = issues.async_get_issue(DOMAIN, "switch_energy_source_uuid_1")
+    assert issue.translation_placeholders["sensor"] == house.sensor
 
 
 def test_energy_manager_exists() -> None:

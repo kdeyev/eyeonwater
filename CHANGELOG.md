@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.8.0-beta.3
+
+### Fixed
+
+- **The notice to switch the Energy Dashboard to the sensor works with Home Assistant 2027.1**, which stores its Energy settings in a new format ([#205](https://github.com/kdeyev/eyeonwater/pull/205)). Thanks to @Rustam751.
+- Copying your existing history to the sensor now waits until Home Assistant has saved all pending statistics. Otherwise it could miss them. Thanks to @smcneece for reporting this.
+
 ## 2.8.0-beta.2
 
 ### Fixed

@@ -138,6 +138,7 @@ async def async_get_stored_readings(
     statistic_id: str,
 ) -> StoredReadings | None:
     """Return all meter readings of a statistic."""
+    await _async_wait_for_recorder(hass)
     metadata = await _async_get_metadata(hass, statistic_id)
     if metadata is None or not (unit := metadata["unit_of_measurement"]):
         return None

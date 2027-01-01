@@ -6,6 +6,7 @@ to compile each 5-minute period, as it does while running.
 
 import asyncio
 import datetime
+import time
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -548,6 +549,31 @@ async def test_upgrade_replaces_leftovers_of_old_versions(house: House) -> None:
     rows = await house.rows()
     assert rows.pop(-300) == pytest.approx(0)
     assert rows == {hour: pytest.approx(_usage(hour)) for hour in range(-299, 4)}
+
+
+async def test_upgrade_waits_for_pending_statistics(
+    house: House,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slow recorder must not make the old statistic look empty."""
+    house.importer._history(house.meter)["migrated"] = False
+    await house.run(0, 2)
+    run = recorder_tasks.ImportStatisticsTask.run
+
+    def _run_slowly(
+        self: recorder_tasks.ImportStatisticsTask,
+        instance: Recorder,
+    ) -> None:
+        time.sleep(0.3)
+        run(self, instance)
+
+    monkeypatch.setattr(recorder_tasks.ImportStatisticsTask, "run", _run_slowly)
+    _add_old_statistic(house, _details(-100, 0), UnitOfVolume.GALLONS)
+
+    await house.poll([])
+
+    assert set(await house.rows()) == set(range(-100, 2))
+    house.meter.read_historical_data_range_export.assert_not_awaited()
 
 
 async def test_mixed_units_are_not_copied(house: House) -> None:

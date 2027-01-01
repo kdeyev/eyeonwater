@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.8.0-beta.4
+
+### Added
+
+- **Battery level sensor** (%), for meters that report it.
+
+### Fixed
+
+- The documentation listed flow, signal strength and extra temperature sensors that the integration does not create. It now lists only the sensors that exist.
+
 ## 2.8.0-beta.3
 
 ### Fixed

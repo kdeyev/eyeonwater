@@ -5,18 +5,30 @@ from unittest.mock import MagicMock
 import pyonwater
 import pytest
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
-from homeassistant.const import UnitOfTemperature, UnitOfVolume
+from homeassistant.const import (
+    PERCENTAGE,
+    EntityCategory,
+    UnitOfTemperature,
+    UnitOfVolume,
+)
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from custom_components.eyeonwater.const import DOMAIN
+from custom_components.eyeonwater.const import (
+    DATA_COORDINATOR,
+    DATA_SMART_METER,
+    DOMAIN,
+)
 from custom_components.eyeonwater.sensor import (
+    EyeOnWaterBatterySensor,
     EyeOnWaterSensor,
     EyeOnWaterTempSensor,
+    async_setup_entry,
 )
 from custom_components.eyeonwater.statistic_helper import normalize_id
 
 from .conftest import (
     MOCK_METER_UUID,
+    FakeBattery,
     _make_meter,
 )
 
@@ -152,3 +164,68 @@ class TestEyeOnWaterTempSensor:
 
         sensor = EyeOnWaterTempSensor(meter, coordinator)
         assert sensor.native_value == 15.5
+
+
+# ---------- EyeOnWaterBatterySensor ----------
+
+
+class TestEyeOnWaterBatterySensor:
+    """Tests for the battery level sensor."""
+
+    def test_description(self, coordinator) -> None:
+        """The sensor is a diagnostic battery percentage."""
+        sensor = EyeOnWaterBatterySensor(_make_meter(), coordinator)
+        assert sensor.unique_id == f"{normalize_id(MOCK_METER_UUID)}_battery_level"
+        assert sensor.device_class == SensorDeviceClass.BATTERY
+        assert sensor.native_unit_of_measurement == PERCENTAGE
+        assert sensor.state_class == SensorStateClass.MEASUREMENT
+        assert sensor.entity_category == EntityCategory.DIAGNOSTIC
+
+    def test_native_value_follows_meter(self, coordinator) -> None:
+        """The level is read from the latest meter data, which may lack it."""
+        meter = _make_meter()
+        sensor = EyeOnWaterBatterySensor(meter, coordinator)
+        for battery, expected in (
+            (FakeBattery(level=87), 87),
+            (FakeBattery(level=0), 0),
+            (FakeBattery(), None),
+            (None, None),
+        ):
+            meter.meter_info.reading.battery = battery
+            assert sensor.native_value == expected
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("battery", "created"),
+        [
+            (FakeBattery(level=87), True),
+            (FakeBattery(level=0), True),
+            (FakeBattery(), False),
+            (None, False),
+        ],
+    )
+    async def test_only_created_with_level(
+        self,
+        coordinator,
+        battery: FakeBattery | None,
+        created: bool,
+    ) -> None:
+        """Meters that do not report a battery level get no battery sensor."""
+        meter = _make_meter()
+        meter.meter_info.reading.battery = battery
+        entry = MagicMock(entry_id="entry")
+        hass = MagicMock()
+        hass.data = {
+            DOMAIN: {
+                "entry": {
+                    DATA_COORDINATOR: coordinator,
+                    DATA_SMART_METER: MagicMock(meters=[meter]),
+                },
+            },
+        }
+        add_entities = MagicMock()
+        await async_setup_entry(hass, entry, add_entities)
+        entities = add_entities.call_args.args[0]
+        assert created is any(
+            isinstance(entity, EyeOnWaterBatterySensor) for entity in entities
+        )

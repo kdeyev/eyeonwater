@@ -27,20 +27,12 @@ After successful setup you'll see:
 
 - **1 device** per water meter linked to your EyeOnWater account.
 - **1 primary sensor** (`sensor.water_meter_xxxxx`) — the current meter reading, with hourly history for the Energy Dashboard.
-- **Up to 10 diagnostic sensors** (only when the meter provides the data):
+- **Up to 2 more sensors** (only when the meter provides the data):
 
 | Sensor | Unit | Description |
 |--------|------|-------------|
-| Temperature 7-day min | °C | Minimum water temperature over 7 days |
-| Temperature 7-day avg | °C | Average water temperature over 7 days |
-| Temperature 7-day max | °C | Maximum water temperature over 7 days |
-| Temperature latest avg | °C | Latest average temperature reading |
-| Usage this week | gal / L | Water used this week |
-| Usage last week | gal / L | Water used last week |
-| Usage this month | gal / L | Water used this month |
-| Usage last month | gal / L | Water used last month |
-| Battery level | % | Meter battery percentage |
-| Signal strength | dB | Wireless signal strength |
+| Temperature | °C | Minimum water temperature over 7 days |
+| Battery | % | Meter battery percentage |
 
 ![Device page with entities](img/03-device-entities.png)
 

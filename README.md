@@ -15,7 +15,7 @@ Track your **water usage** directly in Home Assistant using the [EyeOnWater](htt
 - **Energy Dashboard integration** — hourly water consumption statistics with full history
 - **Water cost tracking** — set a price in the Energy Dashboard
 - **Historical data import** — backfill days/weeks/months of data on demand
-- **Diagnostic sensors** — temperature, flow, battery, and signal strength
+- **Diagnostic sensors** — temperature and battery level, plus leak, tamper and low battery flags
 - **US & Canada support** — works with `eyeonwater.com` and `eyeonwater.ca`
 
 ## Quick Start
